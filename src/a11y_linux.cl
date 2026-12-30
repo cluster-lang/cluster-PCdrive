@@ -235,20 +235,21 @@ fn a11y_manage_window(wid_str: string, op: string, x: int, y: int, w: int, h: in
         atom_act := XInternAtom(d, cs_act, 0)
         mem_free(cs_act)
         if atom_act != 0:
-            // XClientMessageEvent = 33, sizeof = 96 bytes on x86_64
+            // XClientMessageEvent on x86_64: type@0, display@24, window@32, message_type@40, format@48, data.l[0]@56
             ev := mem_alloc(96)
             zi := 0
             while zi < 96:
                 ptr_write_u8(ptr_add(ev, zi), 0)
                 zi = zi + 1
-            // type = 33 (int @ 0), window = wid (long @ 24), message_type = atom_act (long @ 32), format = 32 (int @ 40), data.l[0] = 2 (pager @ 48)
             ptr_write_u8(ev, 33)
-            ptr_write_u8(ptr_add(ev, 40), 32)
-            ptr_write_u8(ptr_add(ev, 48), 2)
+            ptr_write_u8(ptr_add(ev, 48), 32)
+            ptr_write_u8(ptr_add(ev, 56), 2)
+            d_int := ptr_to_int(d)
             bi := 0
             while bi < 8:
-                ptr_write_u8(ptr_add(ev, 24 + bi), (wid >> (bi * 8)) & 255)
-                ptr_write_u8(ptr_add(ev, 32 + bi), (atom_act >> (bi * 8)) & 255)
+                ptr_write_u8(ptr_add(ev, 24 + bi), (d_int >> (bi * 8)) & 255)
+                ptr_write_u8(ptr_add(ev, 32 + bi), (wid >> (bi * 8)) & 255)
+                ptr_write_u8(ptr_add(ev, 40 + bi), (atom_act >> (bi * 8)) & 255)
                 bi = bi + 1
             // SubstructureRedirectMask | SubstructureNotifyMask = 1572864
             _ := XSendEvent(d, root, 0, 1572864, ev)

@@ -11,6 +11,8 @@ import agenda
 import lens
 import trace_store
 
+extern fn usleep(usec: int) -> int
+
 model PlanRunResult:
     ok: int
     steps_executed: int
@@ -59,7 +61,7 @@ fn exec_run_plan(plan_str: string, &cfg: PcConfig, &st: SafetyState, &ov: Overla
             trace_add(&ts, "click_badge", arg, res.note, res.ok, res.elapsed_us)
             if res.ok == 0:
                 return PlanRunResult(0, done, total, j + 1, res.note, pc_now_us() - t0)
-        elif op == "click" or op == "move" or op == "double_click" or op == "right_click":
+        elif op == "click" or op == "hover_click" or op == "move" or op == "double_click" or op == "right_click":
             xy := sys_str_split(arg, ",")
             if list_size(xy) < 2:
                 return PlanRunResult(0, done, total, j + 1, "invalid_xy:" + arg, pc_now_us() - t0)
@@ -67,7 +69,25 @@ fn exec_run_plan(plan_str: string, &cfg: PcConfig, &st: SafetyState, &ov: Overla
             trace_add(&ts, op, arg, res.note, res.ok, res.elapsed_us)
             if res.ok == 0:
                 return PlanRunResult(0, done, total, j + 1, res.note, pc_now_us() - t0)
-        elif op == "type" or op == "focus_window":
+        elif op == "scroll":
+            sdy := to_int(arg)
+            if sdy == 0: sdy = 3
+            res := input_dispatch(&st, &cfg, "scroll", 0, sdy, "", "")
+            trace_add(&ts, op, arg, res.note, res.ok, res.elapsed_us)
+            if res.ok == 0:
+                return PlanRunResult(0, done, total, j + 1, res.note, pc_now_us() - t0)
+        elif op == "wait":
+            wms := to_int(arg)
+            if wms > 0:
+                if wms > 10000: wms = 10000
+                _ := usleep(wms * 1000)
+            trace_add(&ts, "wait", arg, "ok", 1, wms * 1000)
+        elif op == "focus_window":
+            ok_fw := a11y_focus_by_query(arg)
+            trace_add(&ts, "focus_window", arg, "ok" if ok_fw != 0 else "not_found", ok_fw, 0)
+            if ok_fw == 0:
+                return PlanRunResult(0, done, total, j + 1, "focus_window_not_found:" + arg, pc_now_us() - t0)
+        elif op == "type":
             res := input_dispatch(&st, &cfg, op, 0, 0, arg, "")
             trace_add(&ts, op, arg, res.note, res.ok, res.elapsed_us)
             if res.ok == 0:
