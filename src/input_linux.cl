@@ -221,13 +221,17 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
         return InputResult(0, action, pc_now_us() - t0, "blocked:" + st.last_reason)
 
     bk := input_backend_probe()
-    if bk != "dry-run" and _input_is_pointer_action(action) != 0:
+    takeover_px := cfg.human_takeover_px
+    if pc_getenv("PCDRIVE_HUMAN_TAKEOVER") == "0": takeover_px = 0
+    if bk != "dry-run" and _input_is_pointer_action(action) != 0 and takeover_px > 0:
         pos := input_pointer_pos()
-        if safety_check_human_takeover(&st, pos[(0)], pos[(1)], cfg.human_takeover_px) != 0:
+        if safety_check_human_takeover(&st, pos[(0)], pos[(1)], takeover_px) != 0:
             return InputResult(0, action, pc_now_us() - t0, "blocked:" + st.last_reason)
 
     st.locked = 1
     rc := 0
+    ptr_target_x := x
+    ptr_target_y := y
     if bk == "x11-xtest":
         d := XOpenDisplay(int_to_ptr(0))
         if ptr_to_int(d) == 0:
@@ -236,29 +240,24 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
         scr := XDefaultScreen(d)
         if action == "move":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
-            safety_record_agent_ptr(&st, x, y)
         elif action == "click":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
-            safety_record_agent_ptr(&st, x, y)
         elif action == "double_click":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
-            safety_record_agent_ptr(&st, x, y)
         elif action == "right_click":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 3, 1, 0)
             _ := XTestFakeButtonEvent(d, 3, 0, 0)
-            safety_record_agent_ptr(&st, x, y)
         elif action == "middle_click":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 2, 1, 0)
             _ := XTestFakeButtonEvent(d, 2, 0, 0)
-            safety_record_agent_ptr(&st, x, y)
         elif action == "drag":
             pts := sys_str_split(text_arg, ",")
             x2 := x + 100
@@ -266,11 +265,12 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
             if list_size(pts) >= 2:
                 x2 = to_int(pts[(0)])
                 y2 = to_int(pts[(1)])
+            ptr_target_x = x2
+            ptr_target_y = y2
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
             _ := XTestFakeMotionEvent(d, scr, x2, y2, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
-            safety_record_agent_ptr(&st, x2, y2)
         elif action == "scroll":
             btn := 5 if y >= 0 else 4
             cnt := pc_abs(y)
@@ -286,15 +286,21 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
             _xtest_press_combo(d, key_arg)
         _ := XFlush(d)
         _ := XCloseDisplay(d)
+        if _input_is_pointer_action(action) != 0:
+            pos_after := input_pointer_pos()
+            if pos_after[(0)] >= 0 and pos_after[(1)] >= 0:
+                safety_record_agent_ptr(&st, pos_after[(0)], pos_after[(1)])
+            else:
+                safety_record_agent_ptr(&st, ptr_target_x, ptr_target_y)
     elif bk == "win32-sendinput":
         rc = win_input_dispatch(action, x, y, text_arg, key_arg)
-        if action == "click" or action == "move": safety_record_agent_ptr(&st, x, y)
+        if _input_is_pointer_action(action) != 0: safety_record_agent_ptr(&st, ptr_target_x, ptr_target_y)
     elif bk == "macos-cgevent":
         rc = mac_input_dispatch(action, x, y, text_arg, key_arg)
-        if action == "click" or action == "move": safety_record_agent_ptr(&st, x, y)
+        if _input_is_pointer_action(action) != 0: safety_record_agent_ptr(&st, ptr_target_x, ptr_target_y)
     elif bk == "uinput-native":
         rc = _uinput_dispatch(action, x, y)
-        if action == "click" or action == "move": safety_record_agent_ptr(&st, x, y)
+        if _input_is_pointer_action(action) != 0: safety_record_agent_ptr(&st, ptr_target_x, ptr_target_y)
     elif bk == "ydotool":
         if action == "click":
             rc = pc_exec_rc("ydotool mousemove --absolute -x " + str(x) + " -y " + str(y) + " && ydotool click 0xC0")
@@ -302,8 +308,8 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
         elif action == "type":
             rc = pc_exec_rc("ydotool type -- " + pc_shell_quote(text_arg))
     else:
-        if action == "click" or action == "move" or action == "double_click" or action == "right_click" or action == "middle_click":
-            safety_record_agent_ptr(&st, x, y)
+        if _input_is_pointer_action(action) != 0:
+            safety_record_agent_ptr(&st, ptr_target_x, ptr_target_y)
 
     st.locked = 0
     return InputResult(1 if rc == 0 else 0, action, pc_now_us() - t0, bk)

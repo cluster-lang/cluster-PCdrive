@@ -46,6 +46,7 @@ fn safety_check_esc_flag(&st: SafetyState, &cfg: PcConfig) -> int:
     return 0
 
 fn safety_check_human_takeover(&st: SafetyState, cur_x: int, cur_y: int, thresh_px: int) -> int:
+    if thresh_px <= 0: return 0
     if st.last_ptr_x >= 0 and st.last_ptr_y >= 0 and cur_x >= 0 and cur_y >= 0:
         dx := pc_abs(cur_x - st.last_ptr_x)
         dy := pc_abs(cur_y - st.last_ptr_y)
@@ -63,6 +64,11 @@ fn safety_abort(&st: SafetyState, reason: string):
     st.aborted = 1
     st.last_reason = reason
 
+fn safety_clear_abort_flag(&cfg: PcConfig):
+    flag_p := cfg.state_dir + "/abort.flag"
+    if path_exists(flag_p) != 0:
+        _ := pc_exec_rc("rm -f " + pc_shell_quote(flag_p))
+
 fn safety_reset(&st: SafetyState):
     st.aborted = 0
     st.human_takeover = 0
@@ -70,6 +76,10 @@ fn safety_reset(&st: SafetyState):
     st.last_ptr_y = -1
     st.locked = 0
     st.last_reason = ""
+
+fn safety_reset_with_cfg(&st: SafetyState, &cfg: PcConfig):
+    safety_clear_abort_flag(&cfg)
+    safety_reset(&st)
 
 fn safety_can_execute(&st: SafetyState, &cfg: PcConfig, action_kind: string, text_arg: string) -> int:
     if st.aborted != 0:

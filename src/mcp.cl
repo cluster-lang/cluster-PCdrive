@@ -342,10 +342,10 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 return _mcp_ok_text(id_raw, mem_recall(&cfg, mk))
             return _mcp_ok_text(id_raw, mem_list(&cfg))
         if tname == "desktop_reset":
-            safety_reset(&st)
+            safety_reset_with_cfg(&st, &cfg)
             agenda_resume(&ag)
             overlay_set_notch(&ov, ov.notch_visible, "idle")
-            return _mcp_ok_text(id_raw, "{\"ok\":true,\"reset\":true,\"human_takeover\":0,\"aborted\":0}")
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"reset\":true,\"human_takeover\":0,\"aborted\":0,\"last_ptr_x\":-1,\"last_ptr_y\":-1}")
         if tname == "desktop_steer":
             cmd := _mcp_json_str(req, "command")
             inst := _mcp_json_str(req, "instruction")
@@ -353,7 +353,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 agenda_pause(&ag)
                 overlay_set_notch(&ov, ov.notch_visible, "paused")
             elif cmd == "resume":
-                safety_reset(&st)
+                safety_reset_with_cfg(&st, &cfg)
                 agenda_resume(&ag)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
             elif cmd == "cancel":
@@ -397,7 +397,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 return _mcp_ok_text(id_raw, trace_export_md(&ts))
             return _mcp_ok_text(id_raw, trace_export_json(&ts))
         if tname == "desktop_status":
-            return _mcp_ok_text(id_raw, "{\"aborted\":" + str(st.aborted) + ",\"human_takeover\":" + str(st.human_takeover) + ",\"paused\":" + str(ag.paused) + ",\"notch_visible\":" + str(ov.notch_visible) + ",\"notch_mode\":\"" + pc_json_escape(ov.notch_mode) + "\",\"goal\":\"" + pc_json_escape(ag.active_goal) + "\"}")
+            return _mcp_ok_text(id_raw, "{\"aborted\":" + str(st.aborted) + ",\"human_takeover\":" + str(st.human_takeover) + ",\"last_reason\":\"" + pc_json_escape(st.last_reason) + "\",\"last_ptr_x\":" + str(st.last_ptr_x) + ",\"last_ptr_y\":" + str(st.last_ptr_y) + ",\"human_takeover_px\":" + str(cfg.human_takeover_px) + ",\"paused\":" + str(ag.paused) + ",\"notch_visible\":" + str(ov.notch_visible) + ",\"notch_mode\":\"" + pc_json_escape(ov.notch_mode) + "\",\"goal\":\"" + pc_json_escape(ag.active_goal) + "\"}")
         if tname == "desktop_stop":
             safety_abort(&st, "mcp_stop")
             input_emergency_release_all()
