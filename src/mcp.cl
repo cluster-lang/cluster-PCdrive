@@ -8,6 +8,7 @@ import a11y_linux
 import token_compact
 import safety_gate
 import screen_cap
+import screen_parse
 import som_render
 import input_linux
 import overlay
@@ -283,8 +284,17 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 img_us := pc_now_us() - t_img0
                 meta_img := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"encode_us\":" + str(img_us) + ",\"format\":\"" + ("png" if fmt_img == "png" else "jpeg") + "\",\"screen_w\":" + str(sw) + ",\"screen_h\":" + str(sh) + ",\"image_w\":" + str(iw) + ",\"image_h\":" + str(ih) + ",\"b64_len\":" + str(string_length(b64)) + note_s + "}\n"
                 return _mcp_ok_text_and_mime(id_raw, meta_img + comp.text, b64, mime_out)
+            // Zero-vision-token fallback: if AT-SPI2 tree is sparse/empty (e.g. Chrome/YouTube), parse screen into text+positions in RAM
+            vmap_txt := ""
+            if comp.kept_nodes <= 1 or _mcp_json_bool(req, "text_map") != 0:
+                t_sp0 := pc_now_us()
+                fr_sp := cap_grab_x11_frame()
+                if fr_sp.ok != 0:
+                    regs := sp_parse_visual_regions(&fr_sp, 24)
+                    cap_free_frame(&fr_sp)
+                    vmap_txt = sp_format_compact(&regs, pc_now_us() - t_sp0)
             meta := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + note_s + "}\n"
-            return _mcp_ok_text(id_raw, meta + comp.text)
+            return _mcp_ok_text(id_raw, meta + comp.text + vmap_txt)
         if tname == "desktop_recognize":
             rq := _mcp_json_str(req, "query")
             rjson := a11y_recognize_json(rq, &cfg)
@@ -591,14 +601,17 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             input_emergency_release_all()
             overlay_stop_hud(&cfg)
             agenda_cancel(&ag)
+            sp_cleanup_junk(&cfg)
+            img_cache[(0)] = ""
             overlay_set_notch(&ov, ov.notch_visible, "idle")
-            return _mcp_ok_text(id_raw, "{\"ok\":true,\"stopped\":true}")
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"stopped\":true,\"junk_cleaned\":true}")
         if tname == "desktop_doctor":
             return _mcp_ok_text(id_raw, "{\"ok\":true,\"display\":\"" + pc_json_escape(cap_backend_probe()) + "\",\"input\":\"" + pc_json_escape(input_backend_probe()) + "\",\"audio\":\"" + pc_json_escape(voice_audio_backend_probe()) + "\",\"voice_stt\":" + str(voice_stt_available(&cfg)) + ",\"browser_bridge\":" + str(browser_bridge_available(&cfg)) + "}")
         return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"error\":{\"code\":-32601,\"message\":\"Unknown tool\"}}"
     return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
 
 fn mcp_serve_stdio(&cfg: PcConfig):
+    sp_cleanup_junk(&cfg)
     st := safety_new()
     ov := overlay_new()
     ag := agenda_new()
@@ -607,16 +620,21 @@ fn mcp_serve_stdio(&cfg: PcConfig):
     prev_snap := UiSnapshot(UiWindow("0x0", "", "", 0, 0, 0, 0, 0), [], 0, 0)
     has_prev_box := [0]
     img_cache := ["", "", "0"]
+    req_cnt := 0
     while true:
         line := _mcp_read_line()
         if line == "__EOF__": break
         tr := sys_str_trim(line)
         if tr == "": continue
+        req_cnt = req_cnt + 1
+        if (req_cnt % 25) == 0: sp_cleanup_junk(&cfg)
         resp := _mcp_handle_request(tr, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box, &img_cache)
         if resp != "":
             _mcp_write_stdout(resp)
+    sp_cleanup_junk(&cfg)
 
 fn mcp_serve_http(&cfg: PcConfig, host: string, port: int):
+    sp_cleanup_junk(&cfg)
     lfd := tcp_listen(port)
     if lfd < 0:
         put "Failed to listen on " + host + ":" + str(port)
