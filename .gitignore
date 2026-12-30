@@ -1,4 +1,6 @@
-bin/
+!bin/cluster-pcdrive
+!bin/cluster-pcdrive.exe
+!bin/cluster-pcdrive-macos-arm64
 dist/
 *.o
 *.ll
