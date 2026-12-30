@@ -1,0 +1,404 @@
+// mcp.cl — MCP 2024-11-05 Server (stdio + Streamable HTTP) for cluster-PCdrive
+import std.net
+import std.sysutil
+import core
+import config
+import cv_watch
+import a11y_linux
+import token_compact
+import safety_gate
+import screen_cap
+import som_render
+import input_linux
+import overlay
+import agenda
+import lens
+import browser_bridge
+import apps_linux
+import byos
+import ril
+import guards
+import memory
+import trace_store
+import executor
+import controller
+import voice
+
+extern fn read(fd: int, buf: ptr, n: int) -> int
+extern fn write(fd: int, buf: ptr, n: int) -> int
+
+fn _mcp_write_stdout(s: string):
+    line := s + "\n"
+    n := string_length(line)
+    b := mem_alloc(n + 1)
+    i := 0
+    while i < n:
+        ptr_write_u8(ptr_add(b, i), byte_at(line, i))
+        i = i + 1
+    _ := write(1, b, n)
+    mem_free(b)
+
+fn _mcp_read_line() -> string:
+    buf := mem_alloc(65536)
+    pos := 0
+    ch := mem_alloc(2)
+    while pos < 65535:
+        nr := read(0, ch, 1)
+        if nr <= 0:
+            if pos == 0:
+                mem_free(ch)
+                mem_free(buf)
+                return "__EOF__"
+            break
+        b := ptr_read_u8(ch)
+        if b == 10: break
+        if b != 13:
+            ptr_write_u8(ptr_add(buf, pos), b)
+            pos = pos + 1
+    res := str_from_parts(buf, pos)
+    mem_free(ch)
+    mem_free(buf)
+    return res
+
+fn _mcp_json_str(src: string, key: string) -> string:
+    pat := "\"" + key + "\""
+    p := sys_str_find_from(src, pat, 0)
+    if p < 0: return ""
+    c := sys_str_find_from(src, ":", p + string_length(pat))
+    if c < 0: return ""
+    i := c + 1
+    n := string_length(src)
+    while i < n and (byte_at(src, i) == 32 or byte_at(src, i) == 9): i = i + 1
+    if i >= n or byte_at(src, i) != 34: return ""
+    i = i + 1
+    out := ""
+    while i < n:
+        b := byte_at(src, i)
+        if b == 92 and i + 1 < n:
+            nb := byte_at(src, i + 1)
+            if nb == 110: out = out + "\n"
+            elif nb == 116: out = out + "\t"
+            else: out = out + substring(src, i + 1, 1)
+            i = i + 2
+            continue
+        if b == 34: break
+        out = out + substring(src, i, 1)
+        i = i + 1
+    return out
+
+fn _mcp_json_int(src: string, key: string, defv: int) -> int:
+    pat := "\"" + key + "\""
+    p := sys_str_find_from(src, pat, 0)
+    if p < 0: return defv
+    c := sys_str_find_from(src, ":", p + string_length(pat))
+    if c < 0: return defv
+    i := c + 1
+    n := string_length(src)
+    while i < n and (byte_at(src, i) == 32 or byte_at(src, i) == 9): i = i + 1
+    start := i
+    if i < n and byte_at(src, i) == 45: i = i + 1
+    while i < n and byte_at(src, i) >= 48 and byte_at(src, i) <= 57: i = i + 1
+    if i == start: return defv
+    return to_int(substring(src, start, i - start))
+
+fn _mcp_json_bool(src: string, key: string) -> int:
+    pat := "\"" + key + "\""
+    p := sys_str_find_from(src, pat, 0)
+    if p < 0: return 0
+    c := sys_str_find_from(src, ":", p + string_length(pat))
+    if c < 0: return 0
+    tail := sys_str_trim(substring(src, c + 1, pc_min(16, string_length(src) - c - 1)))
+    if sys_str_starts(tail, "true") != 0: return 1
+    return 0
+
+fn _mcp_extract_id_raw(src: string) -> string:
+    p := sys_str_find_from(src, "\"id\"", 0)
+    if p < 0: return "null"
+    c := sys_str_find_from(src, ":", p + 4)
+    if c < 0: return "null"
+    i := c + 1
+    n := string_length(src)
+    while i < n and byte_at(src, i) == 32: i = i + 1
+    if i >= n: return "null"
+    if byte_at(src, i) == 34:
+        j := i + 1
+        while j < n and byte_at(src, j) != 34: j = j + 1
+        return substring(src, i, j - i + 1)
+    j := i
+    while j < n and byte_at(src, j) != 44 and byte_at(src, j) != 125 and byte_at(src, j) != 32: j = j + 1
+    return substring(src, i, j - i)
+
+fn _mcp_ok_text(id_raw: string, txt: string) -> string:
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + pc_json_escape(txt) + "\"}]}}"
+
+fn _mcp_ok_text_and_image(id_raw: string, txt: string, png_b64: string) -> string:
+    if png_b64 == "": return _mcp_ok_text(id_raw, txt)
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + pc_json_escape(txt) + "\"},{\"type\":\"image\",\"data\":\"" + png_b64 + "\",\"mimeType\":\"image/png\"}]}}"
+
+fn _mcp_tools_list_json(id_raw: string) -> string:
+    tools := "["
+    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned AT-SPI2 Set-of-Mark desktop observation with optional base64 PNG screenshot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"}}}},"
+    tools = tools + "{\"name\":\"desktop_diff\",\"description\":\"Delta-only UI changes since last observation (+/~/-) for 80-95% token savings\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute verified desktop action (supports action or tool/args: click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, open_app, open_url, manage_window, ril)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"}}}},"
+    tools = tools + "{\"name\":\"desktop_run_plan\",\"description\":\"Execute a semicolon-separated multi-step plan with inline assertions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"string\"}},\"required\":[\"steps\"]}},"
+    tools = tools + "{\"name\":\"desktop_numbers\",\"description\":\"Build click-through numbered badges on screen for zero-LLM interaction\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_click_number\",\"description\":\"Click numbered badge #N in <15ms without LLM round-trip\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"badge_id\":{\"type\":\"integer\"}},\"required\":[\"badge_id\"]}},"
+    tools = tools + "{\"name\":\"desktop_lens\",\"description\":\"Read highlighted selection or clipboard text and classify intent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_windows\",\"description\":\"List open native X11 desktop windows\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_tabs\",\"description\":\"Discover open browser tabs across Chrome/Firefox/Brave/Edge/cluster-browser\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_apps\",\"description\":\"List or launch installed .desktop applications\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"launch\":{\"type\":\"string\"}}}},"
+    tools = tools + "{\"name\":\"desktop_memory\",\"description\":\"Remember or recall persistent episodic memory notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}}}},"
+    tools = tools + "{\"name\":\"desktop_steer\",\"description\":\"Mid-task live SteeringHub command (steer, pause, resume, cancel)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"instruction\":{\"type\":\"string\"}},\"required\":[\"command\"]}},"
+    tools = tools + "{\"name\":\"desktop_voice_cmd\",\"description\":\"Route a spoken/STT transcript through zero-LLM command kernel or SteeringHub\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"transcript\":{\"type\":\"string\"}},\"required\":[\"transcript\"]}},"
+    tools = tools + "{\"name\":\"desktop_trace\",\"description\":\"Export recent execution trace in JSON or Markdown\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"format\":{\"type\":\"string\"}}}},"
+    tools = tools + "{\"name\":\"desktop_status\",\"description\":\"Inspect safety gate, notch HUD, human-takeover, and agenda state\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_stop\",\"description\":\"Emergency stop all active desktop actions, release held inputs, and cancel agenda\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_doctor\",\"description\":\"Check native X11/XTest, AT-SPI2, audio/STT, and cluster-browser bridge health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+    tools = tools + "]"
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"tools\":" + tools + "}}"
+
+fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: OverlayState, &ag: AgendaState, &rg: ReflexGuard, &ts: TraceStore, &prev_snap: UiSnapshot, &has_prev_box: vector[int]) -> string:
+    method := _mcp_json_str(req, "method")
+    id_raw := _mcp_extract_id_raw(req)
+    if method == "notifications/initialized" or method == "initialized":
+        return ""
+    if method == "initialize":
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cluster-pcdrive\",\"version\":\"0.4.0\"}}}"
+    if method == "ping":
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{}}"
+    if method == "tools/list":
+        return _mcp_tools_list_json(id_raw)
+    if method == "tools/call":
+        tname := _mcp_json_str(req, "name")
+        if tname == "desktop_observe":
+            overlay_set_notch(&ov, ov.notch_visible, "thinking")
+            snap := a11y_observe_focused(&cfg)
+            _ := overlay_build_from_snapshot(&ov, &snap)
+            comp := tc_compact_snapshot(&snap, &cfg)
+            trace_add(&ts, "observe", snap.window.title, "kept=" + str(comp.kept_nodes), 1, comp.elapsed_us)
+            prev_snap = snap
+            has_prev_box[(0)] = 1
+            meta := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + "}\n"
+            if _mcp_json_bool(req, "include_image") != 0:
+                fr := cap_grab_x11_frame()
+                b64 := ""
+                if fr.ok != 0:
+                    _ := som_annotate_frame(&fr, &ov)
+                    b64 = cap_encode_png_base64(&fr, 0, 0, pc_min(fr.width, 1280), pc_min(fr.height, 720))
+                    cap_free_frame(&fr)
+                return _mcp_ok_text_and_image(id_raw, meta + comp.text, b64)
+            return _mcp_ok_text(id_raw, meta + comp.text)
+        if tname == "desktop_diff":
+            snap := a11y_observe_focused(&cfg)
+            if has_prev_box[(0)] == 0:
+                comp := tc_compact_snapshot(&snap, &cfg)
+                prev_snap = snap
+                has_prev_box[(0)] = 1
+                return _mcp_ok_text(id_raw, comp.text)
+            diff := tc_diff_snapshots(&prev_snap, &snap, &cfg)
+            prev_snap = snap
+            return _mcp_ok_text(id_raw, diff.text)
+        if tname == "desktop_act":
+            overlay_set_notch(&ov, ov.notch_visible, "acting")
+            act := _mcp_json_str(req, "action")
+            if act == "": act = _mcp_json_str(req, "tool")
+            if act == "type_text": act = "type"
+            ax := _mcp_json_int(req, "x", 0)
+            ay := _mcp_json_int(req, "y", 0)
+            atxt := _mcp_json_str(req, "text")
+            akey := _mcp_json_str(req, "key")
+            if act == "open_app":
+                launched := apps_launch(atxt)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"app\":\"" + pc_json_escape(launched) + "\"}")
+            if act == "open_url":
+                md := browser_bridge_read_url(&cfg, atxt)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, md)
+            if act == "ril":
+                rres := controller_exec_ril(atxt, &cfg, &st, &ov, &ag, &rg, &ts)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":true,\"ril_status\":\"" + pc_json_escape(rres) + "\"}")
+            tid := _mcp_json_int(req, "target_id", -1)
+            if tid > 0 and has_prev_box[(0)] != 0:
+                if a11y_verify_target(&prev_snap, tid, "") == 0:
+                    return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"verify_target_failed\"}")
+            res := input_dispatch(&st, &cfg, act, ax, ay, atxt, akey)
+            trace_add(&ts, "act:" + act, str(ax) + "," + str(ay), res.note, res.ok, res.elapsed_us)
+            overlay_set_notch(&ov, ov.notch_visible, "idle")
+            return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if res.ok != 0 else "false") + ",\"action\":\"" + pc_json_escape(res.action) + "\",\"elapsed_us\":" + str(res.elapsed_us) + ",\"note\":\"" + pc_json_escape(res.note) + "\"}")
+        if tname == "desktop_run_plan":
+            overlay_set_notch(&ov, ov.notch_visible, "acting")
+            steps_s := _mcp_json_str(req, "steps")
+            if plan_guard_validate(steps_s) == 0:
+                return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"plan_guard_rejected\"}")
+            pr := exec_run_plan(steps_s, &cfg, &st, &ov, &ag, &ts)
+            overlay_set_notch(&ov, ov.notch_visible, "idle")
+            return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if pr.ok != 0 else "false") + ",\"steps_executed\":" + str(pr.steps_executed) + ",\"steps_total\":" + str(pr.steps_total) + ",\"failed_step\":" + str(pr.failed_step) + ",\"reason\":\"" + pc_json_escape(pr.reason) + "\",\"elapsed_us\":" + str(pr.elapsed_us) + "}")
+        if tname == "desktop_numbers":
+            snap := a11y_observe_focused(&cfg)
+            cnt := overlay_build_from_snapshot(&ov, &snap)
+            _ := overlay_spawn_badges_x11(&ov, &cfg, 2500)
+            prev_snap = snap
+            has_prev_box[(0)] = 1
+            return _mcp_ok_text(id_raw, "{\"count\":" + str(cnt) + "}\n" + overlay_format_compact(&ov))
+        if tname == "desktop_click_number":
+            bid := _mcp_json_int(req, "badge_id", -1)
+            b := overlay_find_badge(&ov, bid)
+            if b.badge_id < 0:
+                return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"badge_not_found\"}")
+            res := input_dispatch(&st, &cfg, "click", b.cx, b.cy, "", "")
+            trace_add(&ts, "click_number", "#" + str(bid), res.note, res.ok, res.elapsed_us)
+            return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if res.ok != 0 else "false") + ",\"badge\":" + str(bid) + ",\"x\":" + str(b.cx) + ",\"y\":" + str(b.cy) + ",\"elapsed_us\":" + str(res.elapsed_us) + "}")
+        if tname == "desktop_lens":
+            sel := lens_read_selection()
+            intent := lens_flow_classify(sel)
+            return _mcp_ok_text(id_raw, "{\"intent\":\"" + intent + "\",\"selection\":\"" + pc_json_escape(sel) + "\"}")
+        if tname == "desktop_windows":
+            wins := a11y_list_windows()
+            out := ""
+            i := 0
+            while i < list_size(wins):
+                w := wins[(i)]
+                out = out + w.id + " | " + w.title + " (" + str(w.w) + "x" + str(w.h) + ")\n"
+                i = i + 1
+            return _mcp_ok_text(id_raw, out)
+        if tname == "desktop_tabs":
+            tabs := a11y_discover_browser_tabs()
+            out := ""
+            i := 0
+            while i < list_size(tabs):
+                tb := tabs[(i)]
+                out = out + tb.window_id + " | [" + tb.browser + "] " + tb.title + ("\n" if tb.active == 0 else " *\n")
+                i = i + 1
+            if out == "": out = "no_browser_tabs_detected\n"
+            return _mcp_ok_text(id_raw, out)
+        if tname == "desktop_apps":
+            lname := _mcp_json_str(req, "launch")
+            if lname != "":
+                launched := apps_launch(lname)
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"launched\":\"" + pc_json_escape(launched) + "\"}")
+            apps := apps_list_installed(30)
+            out := ""
+            i := 0
+            while i < list_size(apps):
+                out = out + apps[(i)].name + " -> " + apps[(i)].exec_cmd + "\n"
+                i = i + 1
+            return _mcp_ok_text(id_raw, out)
+        if tname == "desktop_memory":
+            mop := _mcp_json_str(req, "op")
+            mk := _mcp_json_str(req, "key")
+            mv := _mcp_json_str(req, "value")
+            if mop == "remember":
+                mem_remember(&cfg, mk, mv)
+                return _mcp_ok_text(id_raw, "{\"ok\":true,\"remembered\":\"" + pc_json_escape(mk) + "\"}")
+            if mop == "recall":
+                return _mcp_ok_text(id_raw, mem_recall(&cfg, mk))
+            return _mcp_ok_text(id_raw, mem_list(&cfg))
+        if tname == "desktop_steer":
+            cmd := _mcp_json_str(req, "command")
+            inst := _mcp_json_str(req, "instruction")
+            if cmd == "pause":
+                agenda_pause(&ag)
+                overlay_set_notch(&ov, ov.notch_visible, "paused")
+            elif cmd == "resume":
+                agenda_resume(&ag)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+            elif cmd == "cancel":
+                agenda_cancel(&ag)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+            else:
+                agenda_steer(&ag, inst)
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"command\":\"" + pc_json_escape(cmd) + "\",\"paused\":" + str(ag.paused) + "}")
+        if tname == "desktop_voice_cmd":
+            tr := _mcp_json_str(req, "transcript")
+            vc := voice_parse_transcript(tr)
+            if vc.kind == "show_numbers":
+                snap := a11y_observe_focused(&cfg)
+                cnt := overlay_build_from_snapshot(&ov, &snap)
+                _ := overlay_spawn_badges_x11(&ov, &cfg, 2500)
+                prev_snap = snap
+                has_prev_box[(0)] = 1
+                return _mcp_ok_text(id_raw, "{\"voice\":\"show_numbers\",\"count\":" + str(cnt) + "}")
+            elif vc.kind == "click_number" or vc.kind == "click_label":
+                bid := to_int(vc.arg) if vc.kind == "click_number" else voice_match_badge_by_label(&ov, vc.arg)
+                b := overlay_find_badge(&ov, bid)
+                if b.badge_id < 0: return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"badge_not_found\"}")
+                res := input_dispatch(&st, &cfg, "click", b.cx, b.cy, "", "")
+                return _mcp_ok_text(id_raw, "{\"voice\":\"" + vc.kind + "\",\"badge\":" + str(bid) + ",\"ok\":" + ("true" if res.ok != 0 else "false") + "}")
+            elif vc.kind == "hide_notch":
+                overlay_set_notch(&ov, 0, ov.notch_mode)
+                overlay_stop_hud(&cfg)
+            elif vc.kind == "show_notch":
+                overlay_set_notch(&ov, 1, ov.notch_mode)
+            elif vc.kind == "emergency_stop":
+                safety_abort(&st, "voice_stop")
+                input_emergency_release_all()
+                overlay_stop_hud(&cfg)
+                agenda_cancel(&ag)
+            elif vc.kind == "steer":
+                agenda_steer(&ag, vc.arg)
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"voice_kind\":\"" + pc_json_escape(vc.kind) + "\",\"arg\":\"" + pc_json_escape(vc.arg) + "\"}")
+        if tname == "desktop_trace":
+            fmt := _mcp_json_str(req, "format")
+            if fmt == "markdown" or fmt == "md":
+                return _mcp_ok_text(id_raw, trace_export_md(&ts))
+            return _mcp_ok_text(id_raw, trace_export_json(&ts))
+        if tname == "desktop_status":
+            return _mcp_ok_text(id_raw, "{\"aborted\":" + str(st.aborted) + ",\"human_takeover\":" + str(st.human_takeover) + ",\"paused\":" + str(ag.paused) + ",\"notch_visible\":" + str(ov.notch_visible) + ",\"notch_mode\":\"" + pc_json_escape(ov.notch_mode) + "\",\"goal\":\"" + pc_json_escape(ag.active_goal) + "\"}")
+        if tname == "desktop_stop":
+            safety_abort(&st, "mcp_stop")
+            input_emergency_release_all()
+            overlay_stop_hud(&cfg)
+            agenda_cancel(&ag)
+            overlay_set_notch(&ov, ov.notch_visible, "idle")
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"stopped\":true}")
+        if tname == "desktop_doctor":
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"display\":\"" + pc_json_escape(cap_backend_probe()) + "\",\"input\":\"" + pc_json_escape(input_backend_probe()) + "\",\"audio\":\"" + pc_json_escape(voice_audio_backend_probe()) + "\",\"voice_stt\":" + str(voice_stt_available(&cfg)) + ",\"browser_bridge\":" + str(browser_bridge_available(&cfg)) + "}")
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"error\":{\"code\":-32601,\"message\":\"Unknown tool\"}}"
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+
+fn mcp_serve_stdio(&cfg: PcConfig):
+    st := safety_new()
+    ov := overlay_new()
+    ag := agenda_new()
+    rg := reflex_guard_new(3)
+    ts := trace_new("mcp_stdio")
+    prev_snap := a11y_observe_focused(&cfg)
+    has_prev_box := [0]
+    while true:
+        line := _mcp_read_line()
+        if line == "__EOF__": break
+        tr := sys_str_trim(line)
+        if tr == "": continue
+        resp := _mcp_handle_request(tr, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box)
+        if resp != "":
+            _mcp_write_stdout(resp)
+
+fn mcp_serve_http(&cfg: PcConfig, host: string, port: int):
+    lfd := tcp_listen(port)
+    if lfd < 0:
+        put "Failed to listen on " + host + ":" + str(port)
+        return
+    st := safety_new()
+    ov := overlay_new()
+    ag := agenda_new()
+    rg := reflex_guard_new(3)
+    ts := trace_new("mcp_http")
+    prev_snap := a11y_observe_focused(&cfg)
+    has_prev_box := [0]
+    while true:
+        cfd := tcp_accept(lfd)
+        if cfd < 0: continue
+        raw := tcp_read(cfd, 65536)
+        bpos := sys_str_find_from(raw, "\r\n\r\n", 0)
+        body := ""
+        if bpos >= 0:
+            body = sys_str_trim(substring(raw, bpos + 4, string_length(raw) - bpos - 4))
+        resp_body := "{\"ok\":true,\"server\":\"cluster-pcdrive\",\"transport\":\"streamable-http\"}"
+        if body != "":
+            r := _mcp_handle_request(body, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box)
+            if r != "": resp_body = r
+        http_resp := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + str(string_length(resp_body)) + "\r\nConnection: close\r\n\r\n" + resp_body
+        _ := tcp_write(cfd, http_resp)
+        tcp_close(cfd)
