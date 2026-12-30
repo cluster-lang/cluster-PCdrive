@@ -1,4 +1,4 @@
-// atspi_dbus.cl — Direct libdbus-1.so.3 Recursive AT-SPI2 Descendant Tree Walker
+// atspi_dbus.cl — Direct libdbus-1.so.3 Scoped Recursive AT-SPI2 Descendant Tree Walker
 import std.sysutil
 import core
 import config
@@ -281,7 +281,7 @@ fn _atspi_walk_recursive(aconn: ptr, dest: string, path: string, depth: int, max
         out = out + role + "\t" + clean_nm + "\t\t" + str(ext[(0)]) + "\t" + str(ext[(1)]) + "\t" + str(ext[(2)]) + "\t" + str(ext[(3)]) + "\t1\t1\t0\n"
         cnt_box[(0)] = cnt_box[(0)] + 1
     if depth < max_depth and cnt_box[(0)] < max_nodes:
-        kids := _atspi_get_children(aconn, dest, path, 24)
+        kids := _atspi_get_children(aconn, dest, path, 32)
         ki := 0
         while ki < list_size(kids) and cnt_box[(0)] < max_nodes:
             k := kids[(ki)]
@@ -293,7 +293,17 @@ fn _atspi_walk_recursive(aconn: ptr, dest: string, path: string, depth: int, max
             ki = ki + 1
     return out
 
-fn atspi_probe_live_tsv(max_nodes: int) -> string:
+fn _atspi_app_matches(app_name: string, win_title: string, win_app: string) -> int:
+    an := sys_str_lower(sys_str_trim(app_name))
+    wt := sys_str_lower(sys_str_trim(win_title))
+    wa := sys_str_lower(sys_str_trim(win_app))
+    if an == "": return 0
+    if wa != "" and (sys_str_find_from(wa, an, 0) >= 0 or sys_str_find_from(an, wa, 0) >= 0): return 1
+    if wt != "" and (sys_str_find_from(wt, an, 0) >= 0 or sys_str_find_from(an, wt, 0) >= 0): return 1
+    return 0
+
+// Scoped AT-SPI2 probe: matches the focused window's app first, never returns an unrelated app's tree
+fn atspi_probe_focused_tsv(win_title: string, win_app: string, max_nodes: int) -> string:
     addr := atspi_get_bus_address()
     if addr == "": return ""
     err := mem_alloc(64)
@@ -307,7 +317,7 @@ fn atspi_probe_live_tsv(max_nodes: int) -> string:
         return ""
     _ := dbus_bus_register(aconn, err)
 
-    apps := _atspi_get_children(aconn, "org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", 16)
+    apps := _atspi_get_children(aconn, "org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root", 32)
     out := ""
     cnt_box := [0]
     i := 0
@@ -317,7 +327,10 @@ fn atspi_probe_live_tsv(max_nodes: int) -> string:
         if bar > 0:
             ad := substring(ap, 0, bar)
             ap_p := substring(ap, bar + 1, string_length(ap) - bar - 1)
-            out = out + _atspi_walk_recursive(aconn, ad, ap_p, 0, 2, max_nodes, &cnt_box)
+            aname := _atspi_get_name(aconn, ad, ap_p)
+            if _atspi_app_matches(aname, win_title, win_app) != 0:
+                out = out + _atspi_walk_recursive(aconn, ad, ap_p, 0, 4, max_nodes, &cnt_box)
+                if cnt_box[(0)] > 0: break
         i = i + 1
     dbus_connection_unref(aconn)
     dbus_error_free(err)

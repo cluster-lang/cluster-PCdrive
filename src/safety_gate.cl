@@ -1,4 +1,4 @@
-// safety_gate.cl — Single Desktop Execution Gate, Esc Abort, Human-Takeover & Policy
+// safety_gate.cl — Single Desktop Execution Gate, Esc Abort, Resumable Human-Takeover & Policy
 import std.sysutil
 import std.fs
 import core
@@ -66,6 +66,9 @@ fn safety_abort(&st: SafetyState, reason: string):
 fn safety_reset(&st: SafetyState):
     st.aborted = 0
     st.human_takeover = 0
+    st.last_ptr_x = -1
+    st.last_ptr_y = -1
+    st.locked = 0
     st.last_reason = ""
 
 fn safety_can_execute(&st: SafetyState, &cfg: PcConfig, action_kind: string, text_arg: string) -> int:

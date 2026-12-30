@@ -284,3 +284,122 @@ fn cap_encode_png_base64(&f: CaptureFrame, cx: int, cy: int, cw: int, ch: int) -
     mem_free(raw)
     mem_free(png)
     return b64
+
+// Downscale full frame to fit within max_w x max_h (preserving aspect ratio, no cropping)
+fn cap_encode_scaled_png_base64(&f: CaptureFrame, max_w: int, max_h: int) -> string:
+    if f.ok == 0 or ptr_to_int(f.buf) == 0 or f.width <= 0 or f.height <= 0: return ""
+    if f.width <= max_w and f.height <= max_h:
+        return cap_encode_png_base64(&f, 0, 0, f.width, f.height)
+    dw := max_w
+    dh := (f.height * max_w) / f.width
+    if dh > max_h:
+        dh = max_h
+        dw = (f.width * max_h) / f.height
+    if dw < 1: dw = 1
+    if dh < 1: dh = 1
+
+    raw_row := 1 + dw * 3
+    raw_sz := raw_row * dh
+    raw := mem_alloc(raw_sz)
+    s1 := 1
+    s2 := 0
+    yy := 0
+    while yy < dh:
+        sy := (yy * f.height) / dh
+        row_off := yy * raw_row
+        ptr_write_u8(ptr_add(raw, row_off), 0)
+        s2 = (s2 + s1) % 65521
+        xx := 0
+        while xx < dw:
+            sx := (xx * f.width) / dw
+            soff := sy * f.stride + sx * 4
+            b := ptr_read_u8(ptr_add(f.buf, soff)) & 255
+            g := ptr_read_u8(ptr_add(f.buf, soff + 1)) & 255
+            r := ptr_read_u8(ptr_add(f.buf, soff + 2)) & 255
+            doff := row_off + 1 + xx * 3
+            ptr_write_u8(ptr_add(raw, doff), r)
+            ptr_write_u8(ptr_add(raw, doff + 1), g)
+            ptr_write_u8(ptr_add(raw, doff + 2), b)
+            s1 = (s1 + r) % 65521
+            s2 = (s2 + s1) % 65521
+            s1 = (s1 + g) % 65521
+            s2 = (s2 + s1) % 65521
+            s1 = (s1 + b) % 65521
+            s2 = (s2 + s1) % 65521
+            xx = xx + 1
+        yy = yy + 1
+    adler := ((s2 << 16) + s1) & 4294967295
+
+    blocks := (raw_sz + 65534) / 65535
+    if blocks < 1: blocks = 1
+    idat_payload := 2 + raw_sz + blocks * 5 + 4
+    png_sz := 8 + 25 + (12 + idat_payload) + 12
+    png := mem_alloc(png_sz)
+    p := 0
+    sig := [137, 80, 78, 71, 13, 10, 26, 10]
+    si := 0
+    while si < 8:
+        ptr_write_u8(ptr_add(png, p + si), sig[(si)])
+        si = si + 1
+    p = p + 8
+
+    _cap_write_be32(ptr_add(png, p), 13)
+    ptr_write_u8(ptr_add(png, p + 4), 73)
+    ptr_write_u8(ptr_add(png, p + 5), 72)
+    ptr_write_u8(ptr_add(png, p + 6), 68)
+    ptr_write_u8(ptr_add(png, p + 7), 82)
+    _cap_write_be32(ptr_add(png, p + 8), dw)
+    _cap_write_be32(ptr_add(png, p + 12), dh)
+    ptr_write_u8(ptr_add(png, p + 16), 8)
+    ptr_write_u8(ptr_add(png, p + 17), 2)
+    ptr_write_u8(ptr_add(png, p + 18), 0)
+    ptr_write_u8(ptr_add(png, p + 19), 0)
+    ptr_write_u8(ptr_add(png, p + 20), 0)
+    _cap_write_be32(ptr_add(png, p + 21), _cap_crc32(ptr_add(png, p + 4), 17))
+    p = p + 25
+
+    idat_start := p
+    _cap_write_be32(ptr_add(png, p), idat_payload)
+    ptr_write_u8(ptr_add(png, p + 4), 73)
+    ptr_write_u8(ptr_add(png, p + 5), 68)
+    ptr_write_u8(ptr_add(png, p + 6), 65)
+    ptr_write_u8(ptr_add(png, p + 7), 84)
+    p = p + 8
+    ptr_write_u8(ptr_add(png, p), 120)
+    ptr_write_u8(ptr_add(png, p + 1), 1)
+    p = p + 2
+    roff := 0
+    while roff < raw_sz:
+        rem := raw_sz - roff
+        blen := 65535 if rem > 65535 else rem
+        bfinal := 1 if (roff + blen) >= raw_sz else 0
+        ptr_write_u8(ptr_add(png, p), bfinal)
+        ptr_write_u8(ptr_add(png, p + 1), blen & 255)
+        ptr_write_u8(ptr_add(png, p + 2), (blen >> 8) & 255)
+        nlen := blen ^ 65535
+        ptr_write_u8(ptr_add(png, p + 3), nlen & 255)
+        ptr_write_u8(ptr_add(png, p + 4), (nlen >> 8) & 255)
+        p = p + 5
+        bi := 0
+        while bi < blen:
+            ptr_write_u8(ptr_add(png, p + bi), ptr_read_u8(ptr_add(raw, roff + bi)))
+            bi = bi + 1
+        p = p + blen
+        roff = roff + blen
+    _cap_write_be32(ptr_add(png, p), adler)
+    p = p + 4
+    _cap_write_be32(ptr_add(png, p), _cap_crc32(ptr_add(png, idat_start + 4), 4 + idat_payload))
+    p = p + 4
+
+    _cap_write_be32(ptr_add(png, p), 0)
+    ptr_write_u8(ptr_add(png, p + 4), 73)
+    ptr_write_u8(ptr_add(png, p + 5), 69)
+    ptr_write_u8(ptr_add(png, p + 6), 78)
+    ptr_write_u8(ptr_add(png, p + 7), 68)
+    _cap_write_be32(ptr_add(png, p + 8), _cap_crc32(ptr_add(png, p + 4), 4))
+    p = p + 12
+
+    b64 := _cap_base64_encode(png, p)
+    mem_free(raw)
+    mem_free(png)
+    return b64

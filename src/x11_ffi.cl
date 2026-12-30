@@ -36,6 +36,7 @@ extern fn XUnmapWindow(d: ptr, w: int) -> int
 extern fn XDestroyWindow(d: ptr, w: int) -> int
 extern fn XCreateGC(d: ptr, drawable: int, mask: int, vals: ptr) -> ptr
 extern fn XFreeGC(d: ptr, gc: ptr) -> int
+extern fn XSendEvent(d: ptr, w: int, propagate: int, event_mask: int, event_send: ptr) -> int
 extern fn XSetForeground(d: ptr, gc: ptr, fg: int) -> int
 extern fn XFillRectangle(d: ptr, drawable: int, gc: ptr, x: int, y: int, w: int, h: int) -> int
 extern fn XDrawRectangle(d: ptr, drawable: int, gc: ptr, x: int, y: int, w: int, h: int) -> int

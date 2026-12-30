@@ -64,24 +64,33 @@ echo "$PLAN_OUT" | grep -q '"ok":true'
 echo "[5/8] .desktop app catalog check"
 ./bin/cluster-pcdrive apps | head -n 3
 
-echo "[6/8] live X11 windows + XTest move check"
+echo "[6/8] live X11 windows + XTest move + unknown_action check"
 if [ -n "${DISPLAY:-}" ]; then
-  ./bin/cluster-pcdrive windows | head -n 3
+  WIN_OUT="$(./bin/cluster-pcdrive windows)"
+  echo "$WIN_OUT" | head -n 3
+  echo "$WIN_OUT" | grep -q '|'
   ./bin/cluster-pcdrive act move --x 120 --y 120 | grep -q '"note":"x11-xtest"'
 fi
 
-echo "[7/8] MCP stdio JSON-RPC handshake + 17 tools/list + desktop_observe(include_image=true)"
-printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_doctor","arguments":{}}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true}}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"desktop_trace","arguments":{"format":"markdown"}}}\n' | ./bin/cluster-pcdrive mcp > /tmp/pcdrive_mcp_out.txt
-grep -q '"serverInfo":{"name":"cluster-pcdrive"' /tmp/pcdrive_mcp_out.txt
+echo "[7/8] MCP stdio JSON-RPC handshake + 18 tools/list + reset/unknown_action/include_image"
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_doctor","arguments":{}}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true}}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"desktop_trace","arguments":{"format":"markdown"}}}\n{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"desktop_act","arguments":{"action":"bogus_action"}}}\n{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"desktop_reset","arguments":{}}}\n{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"desktop_steer","arguments":{"command":"resume"}}}\n{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"desktop_windows","arguments":{}}}\n' | ./bin/cluster-pcdrive mcp > /tmp/pcdrive_mcp_out.txt
+grep -q '"serverInfo":{"name":"cluster-pcdrive","version":"0.5.0"}' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_apps"' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_memory"' /tmp/pcdrive_mcp_out.txt
+grep -q '"desktop_reset"' /tmp/pcdrive_mcp_out.txt
+grep -q '"id":6.*unknown_action:bogus_action' /tmp/pcdrive_mcp_out.txt
+grep -q '"id":7.*\\"reset\\":true' /tmp/pcdrive_mcp_out.txt
+grep -q '"id":8.*\\"command\\":\\"resume\\"' /tmp/pcdrive_mcp_out.txt
 if [ -n "${DISPLAY:-}" ]; then
   grep -q '"mimeType":"image/png"' /tmp/pcdrive_mcp_out.txt
+  grep -q '\\"image_w\\":960' /tmp/pcdrive_mcp_out.txt
+  grep -q '"id":9.*\[' /tmp/pcdrive_mcp_out.txt
 fi
 rm -f /tmp/pcdrive_mcp_out.txt
 
 echo "[8/8] install ~/.local/bin/cluster-pcdrive"
 mkdir -p "$HOME/.local/bin"
-cp bin/cluster-pcdrive "$HOME/.local/bin/cluster-pcdrive"
-chmod +x "$HOME/.local/bin/cluster-pcdrive"
+cp bin/cluster-pcdrive "$HOME/.local/bin/cluster-pcdrive.tmp"
+chmod +x "$HOME/.local/bin/cluster-pcdrive.tmp"
+mv -f "$HOME/.local/bin/cluster-pcdrive.tmp" "$HOME/.local/bin/cluster-pcdrive"
 echo "ALL_PCDRIVE_TESTS_PASS"

@@ -1,4 +1,4 @@
-// apps_linux.cl — Installed .desktop Application Catalog & Detached Launcher
+// apps_linux.cl — Cross-OS Application Catalog & Detached Launcher (with Profile/Args)
 import std.fs
 import std.sysutil
 import core
@@ -59,7 +59,7 @@ fn apps_list_installed(max_apps: int) -> vector[DesktopApp]:
         i = i + 1
     return out
 
-fn apps_launch(query: string) -> string:
+fn apps_launch_with_args(query: string, extra_args: string) -> string:
     os_nm := pc_detect_os()
     if os_nm == "windows": return win_launch_app(query)
     if os_nm == "macos": return mac_launch_app(query)
@@ -81,9 +81,13 @@ fn apps_launch(query: string) -> string:
             cmd = query
             matched_name = query
     if cmd == "": return ""
+    full_cmd := cmd + (" " + extra_args if extra_args != "" else "")
     pid := fork()
     if pid == 0:
         _ := setsid()
-        _ := pc_exec_rc(cmd + " >/dev/null 2>&1 &")
+        _ := pc_exec_rc(full_cmd + " >/dev/null 2>&1 &")
         _exit(0)
     return matched_name
+
+fn apps_launch(query: string) -> string:
+    return apps_launch_with_args(query, "")

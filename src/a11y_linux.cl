@@ -1,4 +1,4 @@
-// a11y_linux.cl — Native X11 Window Manager, AT-SPI2 D-Bus Walker & Target Verification
+// a11y_linux.cl — Cross-OS Window Manager (_NET_WM_NAME / WM_CLASS), Scoped AT-SPI2 & Target Verification
 import std.sysutil
 import std.fs
 import core
@@ -73,8 +73,39 @@ fn a11y_node_hash(role: string, name: string, x: int, y: int, w: int, h: int) ->
     return pc_fnv1a64_str(role + "|" + name + "|" + str(x) + "," + str(y) + "," + str(w) + "x" + str(h))
 
 fn a11y_wake_accessibility() -> int:
-    rc := pc_exec_rc("dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true >/dev/null 2>&1 || true")
-    return 1 if rc == 0 else 0
+    _ := pc_exec_rc("dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true >/dev/null 2>&1 || true")
+    _ := pc_exec_rc("dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:ScreenReaderEnabled variant:boolean:true >/dev/null 2>&1 || true")
+    return 1
+
+fn _x11_get_str_prop(d: ptr, wid: int, atom: int) -> string:
+    if atom == 0: return ""
+    at := mem_alloc(8)
+    af := mem_alloc(8)
+    ni := mem_alloc(8)
+    ba := mem_alloc(8)
+    pr := mem_alloc(8)
+    res := ""
+    if XGetWindowProperty(d, wid, atom, 0, 1024, 0, 0, at, af, ni, ba, pr) == 0:
+        p := int_to_ptr(x11_read_u64_le(pr))
+        cnt := x11_read_u64_le(ni)
+        if ptr_to_int(p) != 0 and cnt > 0:
+            // Replace embedded NULs (e.g. WM_CLASS) with space
+            buf := mem_alloc(cnt + 1)
+            i := 0
+            while i < cnt:
+                b := ptr_read_u8(ptr_add(p, i)) & 255
+                ptr_write_u8(ptr_add(buf, i), 32 if b == 0 else b)
+                i = i + 1
+            ptr_write_u8(ptr_add(buf, cnt), 0)
+            res = sys_str_trim(str_from_parts(buf, cnt))
+            mem_free(buf)
+            _ := XFree(p)
+    mem_free(at)
+    mem_free(af)
+    mem_free(ni)
+    mem_free(ba)
+    mem_free(pr)
+    return res
 
 fn a11y_list_windows() -> vector[UiWindow]:
     wins: vector[UiWindow] = []
@@ -103,12 +134,24 @@ fn a11y_list_windows() -> vector[UiWindow]:
                 mi = mi + 1
         if list_size(wins) == 0: list_push(wins, UiWindow("0x0", "macOS Desktop", "Finder", 0, 0, 1920, 1080, 1))
         return wins
+
     d := XOpenDisplay(int_to_ptr(0))
     if ptr_to_int(d) != 0:
         scr := XDefaultScreen(d)
         root := XRootWindow(d, scr)
-        atom_cl := XInternAtom(d, x11_cstr("_NET_CLIENT_LIST"), 1)
-        atom_act := XInternAtom(d, x11_cstr("_NET_ACTIVE_WINDOW"), 1)
+        cs_cl := x11_cstr("_NET_CLIENT_LIST")
+        cs_act := x11_cstr("_NET_ACTIVE_WINDOW")
+        cs_wm := x11_cstr("_NET_WM_NAME")
+        cs_cls := x11_cstr("WM_CLASS")
+        atom_cl := XInternAtom(d, cs_cl, 1)
+        atom_act := XInternAtom(d, cs_act, 1)
+        atom_wm := XInternAtom(d, cs_wm, 1)
+        atom_cls := XInternAtom(d, cs_cls, 1)
+        mem_free(cs_cl)
+        mem_free(cs_act)
+        mem_free(cs_wm)
+        mem_free(cs_cls)
+
         act_wid := 0
         at := mem_alloc(8)
         af := mem_alloc(8)
@@ -138,12 +181,16 @@ fn a11y_list_windows() -> vector[UiWindow]:
                     i := 0
                     while i < cnt and i < 64:
                         wid := x11_read_u64_le(ptr_add(p_list, i * 8))
-                        title := "Window"
-                        if XFetchName(d, wid, nr) != 0:
-                            np := int_to_ptr(x11_read_u64_le(nr))
-                            if ptr_to_int(np) != 0:
-                                title = cstr_to_str(np)
-                                _ := XFree(np)
+                        title := _x11_get_str_prop(d, wid, atom_wm)
+                        if title == "":
+                            if XFetchName(d, wid, nr) != 0:
+                                np := int_to_ptr(x11_read_u64_le(nr))
+                                if ptr_to_int(np) != 0:
+                                    title = cstr_to_str(np)
+                                    _ := XFree(np)
+                        if title == "": title = "Window"
+                        wapp := _x11_get_str_prop(d, wid, atom_cls)
+                        if wapp == "": wapp = "x11"
                         wx := 0
                         wy := 0
                         ww := 1280
@@ -154,7 +201,7 @@ fn a11y_list_windows() -> vector[UiWindow]:
                             ww = x11_read_u32_le(wr)
                             wh = x11_read_u32_le(hr)
                         is_foc := 1 if wid == act_wid else 0
-                        list_push(wins, UiWindow(str(wid), title, "x11", wx, wy, ww, wh, is_foc))
+                        list_push(wins, UiWindow(str(wid), title, wapp, wx, wy, ww, wh, is_foc))
                         i = i + 1
                     mem_free(rr)
                     mem_free(xr)
@@ -182,6 +229,30 @@ fn a11y_manage_window(wid_str: string, op: string, x: int, y: int, w: int, h: in
     d := XOpenDisplay(int_to_ptr(0))
     if ptr_to_int(d) == 0: return 0
     if op == "focus":
+        scr := XDefaultScreen(d)
+        root := XRootWindow(d, scr)
+        cs_act := x11_cstr("_NET_ACTIVE_WINDOW")
+        atom_act := XInternAtom(d, cs_act, 0)
+        mem_free(cs_act)
+        if atom_act != 0:
+            // XClientMessageEvent = 33, sizeof = 96 bytes on x86_64
+            ev := mem_alloc(96)
+            zi := 0
+            while zi < 96:
+                ptr_write_u8(ptr_add(ev, zi), 0)
+                zi = zi + 1
+            // type = 33 (int @ 0), window = wid (long @ 24), message_type = atom_act (long @ 32), format = 32 (int @ 40), data.l[0] = 2 (pager @ 48)
+            ptr_write_u8(ev, 33)
+            ptr_write_u8(ptr_add(ev, 40), 32)
+            ptr_write_u8(ptr_add(ev, 48), 2)
+            bi := 0
+            while bi < 8:
+                ptr_write_u8(ptr_add(ev, 24 + bi), (wid >> (bi * 8)) & 255)
+                ptr_write_u8(ptr_add(ev, 32 + bi), (atom_act >> (bi * 8)) & 255)
+                bi = bi + 1
+            // SubstructureRedirectMask | SubstructureNotifyMask = 1572864
+            _ := XSendEvent(d, root, 0, 1572864, ev)
+            mem_free(ev)
         _ := XMapRaised(d, wid)
         _ := XSetInputFocus(d, wid, 1, 0)
     elif op == "move_resize":
@@ -189,6 +260,18 @@ fn a11y_manage_window(wid_str: string, op: string, x: int, y: int, w: int, h: in
     _ := XFlush(d)
     _ := XCloseDisplay(d)
     return 1
+
+fn a11y_focus_by_query(query: string) -> int:
+    q := sys_str_lower(sys_str_trim(query))
+    if q == "": return 0
+    wins := a11y_list_windows()
+    i := list_size(wins) - 1
+    while i >= 0:
+        w := wins[(i)]
+        if sys_str_find_from(sys_str_lower(w.title), q, 0) >= 0 or sys_str_find_from(sys_str_lower(w.app), q, 0) >= 0:
+            return a11y_manage_window(w.id, "focus", 0, 0, 0, 0)
+        i = i - 1
+    return 0
 
 fn a11y_window_at(px: int, py: int) -> UiWindow:
     wins := a11y_list_windows()
@@ -206,12 +289,12 @@ fn a11y_discover_browser_tabs() -> vector[BrowserTab]:
     i := 0
     while i < list_size(wins):
         w := wins[(i)]
-        lo := sys_str_lower(w.title)
+        lo := sys_str_lower(w.title + " " + w.app)
         bname := ""
-        if sys_str_find_from(lo, "google chrome", 0) >= 0 or sys_str_find_from(lo, "chromium", 0) >= 0: bname = "chrome"
+        if sys_str_find_from(lo, "google-chrome", 0) >= 0 or sys_str_find_from(lo, "google chrome", 0) >= 0 or sys_str_find_from(lo, "chromium", 0) >= 0: bname = "chrome"
         elif sys_str_find_from(lo, "firefox", 0) >= 0: bname = "firefox"
         elif sys_str_find_from(lo, "brave", 0) >= 0: bname = "brave"
-        elif sys_str_find_from(lo, "microsoft edge", 0) >= 0: bname = "edge"
+        elif sys_str_find_from(lo, "msedge", 0) >= 0 or sys_str_find_from(lo, "microsoft edge", 0) >= 0: bname = "edge"
         elif sys_str_find_from(lo, "cluster-browser", 0) >= 0: bname = "cluster-browser"
         if bname != "":
             list_push(tabs, BrowserTab(w.id, bname, w.title, w.focused))
@@ -259,7 +342,7 @@ fn a11y_observe_focused(&cfg: PcConfig) -> UiSnapshot:
             break
         i = i + 1
 
-    if safety_is_excluded_app(win.title) != 0:
+    if safety_is_excluded_app(win.title + " " + win.app) != 0:
         win.title = "[EXCLUDED_PRIVACY_APP]"
         return UiSnapshot(win, [], 0, pc_now_us() - t0)
 
@@ -283,7 +366,7 @@ fn a11y_observe_focused(&cfg: PcConfig) -> UiSnapshot:
         return UiSnapshot(win, [], 0, pc_now_us() - t0)
 
     _ := a11y_wake_accessibility()
-    atspi_tsv := atspi_probe_live_tsv(cfg.max_tree_nodes)
+    atspi_tsv := atspi_probe_focused_tsv(win.title, win.app, cfg.max_tree_nodes)
     if atspi_tsv != "":
         return a11y_parse_tsv(win, atspi_tsv, cfg.max_tree_nodes)
     return UiSnapshot(win, [], 0, pc_now_us() - t0)

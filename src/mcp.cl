@@ -26,6 +26,7 @@ import voice
 
 extern fn read(fd: int, buf: ptr, n: int) -> int
 extern fn write(fd: int, buf: ptr, n: int) -> int
+extern fn usleep(usec: int) -> int
 
 fn _mcp_write_stdout(s: string):
     line := s + "\n"
@@ -39,10 +40,10 @@ fn _mcp_write_stdout(s: string):
     mem_free(b)
 
 fn _mcp_read_line() -> string:
-    buf := mem_alloc(65536)
+    buf := mem_alloc(262144)
     pos := 0
     ch := mem_alloc(2)
-    while pos < 65535:
+    while pos < 262143:
         nr := read(0, ch, 1)
         if nr <= 0:
             if pos == 0:
@@ -118,7 +119,7 @@ fn _mcp_extract_id_raw(src: string) -> string:
     if c < 0: return "null"
     i := c + 1
     n := string_length(src)
-    while i < n and byte_at(src, i) == 32: i = i + 1
+    while i < n and (byte_at(src, i) == 32 or byte_at(src, i) == 9): i = i + 1
     if i >= n: return "null"
     if byte_at(src, i) == 34:
         j := i + 1
@@ -137,22 +138,23 @@ fn _mcp_ok_text_and_image(id_raw: string, txt: string, png_b64: string) -> strin
 
 fn _mcp_tools_list_json(id_raw: string) -> string:
     tools := "["
-    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned AT-SPI2 Set-of-Mark desktop observation with optional base64 PNG screenshot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"}}}},"
+    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned scoped AT-SPI2 Set-of-Mark observation with optional scaled full-screen PNG\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"},\"diff\":{\"type\":\"boolean\"},\"max_width\":{\"type\":\"integer\"}}}},"
     tools = tools + "{\"name\":\"desktop_diff\",\"description\":\"Delta-only UI changes since last observation (+/~/-) for 80-95% token savings\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute verified desktop action (supports action or tool/args: click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, open_app, open_url, manage_window, ril)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"}}}},"
+    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute desktop action (click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, manage_window, open_app, open_url, fetch_url, ril) with optional wait_ms/wait_quiescent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"},\"wait_ms\":{\"type\":\"integer\"},\"wait_quiescent\":{\"type\":\"boolean\"}}}},"
     tools = tools + "{\"name\":\"desktop_run_plan\",\"description\":\"Execute a semicolon-separated multi-step plan with inline assertions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"string\"}},\"required\":[\"steps\"]}},"
     tools = tools + "{\"name\":\"desktop_numbers\",\"description\":\"Build click-through numbered badges on screen for zero-LLM interaction\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
     tools = tools + "{\"name\":\"desktop_click_number\",\"description\":\"Click numbered badge #N in <15ms without LLM round-trip\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"badge_id\":{\"type\":\"integer\"}},\"required\":[\"badge_id\"]}},"
     tools = tools + "{\"name\":\"desktop_lens\",\"description\":\"Read highlighted selection or clipboard text and classify intent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_windows\",\"description\":\"List open native X11 desktop windows\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_tabs\",\"description\":\"Discover open browser tabs across Chrome/Firefox/Brave/Edge/cluster-browser\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_apps\",\"description\":\"List or launch installed .desktop applications\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"launch\":{\"type\":\"string\"}}}},"
+    tools = tools + "{\"name\":\"desktop_windows\",\"description\":\"List open native X11/Win32/macOS desktop windows with UTF-8 titles\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_tabs\",\"description\":\"Discover open browser windows/tabs by WM_CLASS and title\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_apps\",\"description\":\"List or launch installed applications with optional args/profile\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"launch\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"}}}},"
     tools = tools + "{\"name\":\"desktop_memory\",\"description\":\"Remember or recall persistent episodic memory notes\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}}}},"
-    tools = tools + "{\"name\":\"desktop_steer\",\"description\":\"Mid-task live SteeringHub command (steer, pause, resume, cancel)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"instruction\":{\"type\":\"string\"}},\"required\":[\"command\"]}},"
+    tools = tools + "{\"name\":\"desktop_steer\",\"description\":\"Mid-task live SteeringHub command (steer, pause, resume, cancel) — resume clears takeover/abort latches\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"instruction\":{\"type\":\"string\"}},\"required\":[\"command\"]}},"
+    tools = tools + "{\"name\":\"desktop_reset\",\"description\":\"Reset human_takeover and aborted safety latches so automation can resume\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
     tools = tools + "{\"name\":\"desktop_voice_cmd\",\"description\":\"Route a spoken/STT transcript through zero-LLM command kernel or SteeringHub\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"transcript\":{\"type\":\"string\"}},\"required\":[\"transcript\"]}},"
     tools = tools + "{\"name\":\"desktop_trace\",\"description\":\"Export recent execution trace in JSON or Markdown\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"format\":{\"type\":\"string\"}}}},"
     tools = tools + "{\"name\":\"desktop_status\",\"description\":\"Inspect safety gate, notch HUD, human-takeover, and agenda state\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_stop\",\"description\":\"Emergency stop all active desktop actions, release held inputs, and cancel agenda\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+    tools = tools + "{\"name\":\"desktop_stop\",\"description\":\"Stop active automation and release held inputs (resumable via desktop_reset or desktop_steer resume)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
     tools = tools + "{\"name\":\"desktop_doctor\",\"description\":\"Check native X11/XTest, AT-SPI2, audio/STT, and cluster-browser bridge health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
     tools = tools + "]"
     return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"tools\":" + tools + "}}"
@@ -163,7 +165,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
     if method == "notifications/initialized" or method == "initialized":
         return ""
     if method == "initialize":
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cluster-pcdrive\",\"version\":\"0.4.0\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cluster-pcdrive\",\"version\":\"0.5.0\"}}}"
     if method == "ping":
         return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{}}"
     if method == "tools/list":
@@ -173,20 +175,36 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
         if tname == "desktop_observe":
             overlay_set_notch(&ov, ov.notch_visible, "thinking")
             snap := a11y_observe_focused(&cfg)
+            if _mcp_json_bool(req, "diff") != 0 and has_prev_box[(0)] != 0:
+                diff := tc_diff_snapshots(&prev_snap, &snap, &cfg)
+                prev_snap = snap
+                return _mcp_ok_text(id_raw, diff.text)
             _ := overlay_build_from_snapshot(&ov, &snap)
             comp := tc_compact_snapshot(&snap, &cfg)
             trace_add(&ts, "observe", snap.window.title, "kept=" + str(comp.kept_nodes), 1, comp.elapsed_us)
+            note_s := ""
+            if comp.kept_nodes == 0: note_s = ",\"note\":\"no_accessible_tree_for_focused_window\""
             prev_snap = snap
             has_prev_box[(0)] = 1
-            meta := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + "}\n"
             if _mcp_json_bool(req, "include_image") != 0:
                 fr := cap_grab_x11_frame()
                 b64 := ""
+                iw := 0
+                ih := 0
+                sw := fr.width
+                sh := fr.height
+                mw := _mcp_json_int(req, "max_width", 960)
+                if mw <= 0: mw = 960
+                mh := (mw * 9) / 16
                 if fr.ok != 0:
                     _ := som_annotate_frame(&fr, &ov)
-                    b64 = cap_encode_png_base64(&fr, 0, 0, pc_min(fr.width, 1280), pc_min(fr.height, 720))
+                    iw = pc_min(fr.width, mw)
+                    ih = (fr.height * iw) / fr.width if fr.width > mw else fr.height
+                    b64 = cap_encode_scaled_png_base64(&fr, mw, mh)
                     cap_free_frame(&fr)
-                return _mcp_ok_text_and_image(id_raw, meta + comp.text, b64)
+                meta_img := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"screen_w\":" + str(sw) + ",\"screen_h\":" + str(sh) + ",\"image_w\":" + str(iw) + ",\"image_h\":" + str(ih) + note_s + "}\n"
+                return _mcp_ok_text_and_image(id_raw, meta_img + comp.text, b64)
+            meta := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + note_s + "}\n"
             return _mcp_ok_text(id_raw, meta + comp.text)
         if tname == "desktop_diff":
             snap := a11y_observe_focused(&cfg)
@@ -207,11 +225,32 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             ay := _mcp_json_int(req, "y", 0)
             atxt := _mcp_json_str(req, "text")
             akey := _mcp_json_str(req, "key")
+            aprof := _mcp_json_str(req, "profile")
+            aargs := _mcp_json_str(req, "args")
+            wms := _mcp_json_int(req, "wait_ms", 0)
+            if act == "focus_window":
+                ok_f := a11y_focus_by_query(atxt)
+                if wms > 0: _ := usleep(wms * 1000)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_f != 0 else "false") + ",\"action\":\"focus_window\",\"target\":\"" + pc_json_escape(atxt) + "\"}")
+            if act == "manage_window":
+                ok_m := a11y_manage_window(atxt, akey if akey != "" else "focus", ax, ay, 1280, 800)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_m != 0 else "false") + ",\"action\":\"manage_window\"}")
             if act == "open_app":
-                launched := apps_launch(atxt)
+                extra := aargs
+                if aprof != "":
+                    extra = "--profile-directory=" + pc_shell_quote(aprof) + (" " + extra if extra != "" else "")
+                launched := apps_launch_with_args(atxt, extra)
+                if wms > 0: _ := usleep(wms * 1000)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
                 return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"app\":\"" + pc_json_escape(launched) + "\"}")
             if act == "open_url":
+                ok_u := browser_open_url_in_os(atxt)
+                if wms > 0: _ := usleep(wms * 1000)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_u != 0 else "false") + ",\"action\":\"open_url\",\"url\":\"" + pc_json_escape(atxt) + "\"}")
+            if act == "fetch_url":
                 md := browser_bridge_read_url(&cfg, atxt)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
                 return _mcp_ok_text(id_raw, md)
@@ -224,6 +263,9 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 if a11y_verify_target(&prev_snap, tid, "") == 0:
                     return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"verify_target_failed\"}")
             res := input_dispatch(&st, &cfg, act, ax, ay, atxt, akey)
+            if wms > 0 and res.ok != 0: _ := usleep(wms * 1000)
+            if _mcp_json_bool(req, "wait_quiescent") != 0 and res.ok != 0:
+                _ := controller_settle_wait(&cfg, 1200)
             trace_add(&ts, "act:" + act, str(ax) + "," + str(ay), res.note, res.ok, res.elapsed_us)
             overlay_set_notch(&ov, ov.notch_visible, "idle")
             return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if res.ok != 0 else "false") + ",\"action\":\"" + pc_json_escape(res.action) + "\",\"elapsed_us\":" + str(res.elapsed_us) + ",\"note\":\"" + pc_json_escape(res.note) + "\"}")
@@ -260,7 +302,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             i := 0
             while i < list_size(wins):
                 w := wins[(i)]
-                out = out + w.id + " | " + w.title + " (" + str(w.w) + "x" + str(w.h) + ")\n"
+                out = out + w.id + " | [" + w.app + "] " + w.title + " (" + str(w.w) + "x" + str(w.h) + ")" + (" *\n" if w.focused != 0 else "\n")
                 i = i + 1
             return _mcp_ok_text(id_raw, out)
         if tname == "desktop_tabs":
@@ -276,7 +318,11 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
         if tname == "desktop_apps":
             lname := _mcp_json_str(req, "launch")
             if lname != "":
-                launched := apps_launch(lname)
+                largs := _mcp_json_str(req, "args")
+                lprof := _mcp_json_str(req, "profile")
+                if lprof != "":
+                    largs = "--profile-directory=" + pc_shell_quote(lprof) + (" " + largs if largs != "" else "")
+                launched := apps_launch_with_args(lname, largs)
                 return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"launched\":\"" + pc_json_escape(launched) + "\"}")
             apps := apps_list_installed(30)
             out := ""
@@ -295,6 +341,11 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             if mop == "recall":
                 return _mcp_ok_text(id_raw, mem_recall(&cfg, mk))
             return _mcp_ok_text(id_raw, mem_list(&cfg))
+        if tname == "desktop_reset":
+            safety_reset(&st)
+            agenda_resume(&ag)
+            overlay_set_notch(&ov, ov.notch_visible, "idle")
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"reset\":true,\"human_takeover\":0,\"aborted\":0}")
         if tname == "desktop_steer":
             cmd := _mcp_json_str(req, "command")
             inst := _mcp_json_str(req, "instruction")
@@ -302,6 +353,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 agenda_pause(&ag)
                 overlay_set_notch(&ov, ov.notch_visible, "paused")
             elif cmd == "resume":
+                safety_reset(&st)
                 agenda_resume(&ag)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
             elif cmd == "cancel":
@@ -309,7 +361,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
             else:
                 agenda_steer(&ag, inst)
-            return _mcp_ok_text(id_raw, "{\"ok\":true,\"command\":\"" + pc_json_escape(cmd) + "\",\"paused\":" + str(ag.paused) + "}")
+            return _mcp_ok_text(id_raw, "{\"ok\":true,\"command\":\"" + pc_json_escape(cmd) + "\",\"paused\":" + str(ag.paused) + ",\"human_takeover\":" + str(st.human_takeover) + "}")
         if tname == "desktop_voice_cmd":
             tr := _mcp_json_str(req, "transcript")
             vc := voice_parse_transcript(tr)
@@ -364,7 +416,7 @@ fn mcp_serve_stdio(&cfg: PcConfig):
     ag := agenda_new()
     rg := reflex_guard_new(3)
     ts := trace_new("mcp_stdio")
-    prev_snap := a11y_observe_focused(&cfg)
+    prev_snap := UiSnapshot(UiWindow("0x0", "", "", 0, 0, 0, 0, 0), [], 0, 0)
     has_prev_box := [0]
     while true:
         line := _mcp_read_line()
@@ -385,7 +437,7 @@ fn mcp_serve_http(&cfg: PcConfig, host: string, port: int):
     ag := agenda_new()
     rg := reflex_guard_new(3)
     ts := trace_new("mcp_http")
-    prev_snap := a11y_observe_focused(&cfg)
+    prev_snap := UiSnapshot(UiWindow("0x0", "", "", 0, 0, 0, 0, 0), [], 0, 0)
     has_prev_box := [0]
     while true:
         cfd := tcp_accept(lfd)

@@ -200,8 +200,20 @@ fn input_emergency_release_all():
     _ := XFlush(d)
     _ := XCloseDisplay(d)
 
+fn _input_is_pointer_action(action: string) -> int:
+    if action == "move" or action == "click" or action == "double_click" or action == "right_click" or action == "middle_click" or action == "drag":
+        return 1
+    return 0
+
+fn _input_is_valid_action(action: string) -> int:
+    if _input_is_pointer_action(action) != 0: return 1
+    if action == "scroll" or action == "type" or action == "press" or action == "hotkey": return 1
+    return 0
+
 fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: int, text_arg: string, key_arg: string) -> InputResult:
     t0 := pc_now_us()
+    if _input_is_valid_action(action) == 0:
+        return InputResult(0, action, pc_now_us() - t0, "unknown_action:" + action)
     if safety_check_esc_flag(&st, &cfg) != 0:
         input_emergency_release_all()
         return InputResult(0, action, pc_now_us() - t0, "blocked:esc_emergency_stop")
@@ -209,7 +221,7 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
         return InputResult(0, action, pc_now_us() - t0, "blocked:" + st.last_reason)
 
     bk := input_backend_probe()
-    if bk != "dry-run":
+    if bk != "dry-run" and _input_is_pointer_action(action) != 0:
         pos := input_pointer_pos()
         if safety_check_human_takeover(&st, pos[(0)], pos[(1)], cfg.human_takeover_px) != 0:
             return InputResult(0, action, pc_now_us() - t0, "blocked:" + st.last_reason)
