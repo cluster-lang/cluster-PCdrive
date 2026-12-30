@@ -165,13 +165,28 @@ fn _xtest_press_combo(d: ptr, combo: string):
         i = i - 1
 
 fn _xtest_type_ascii(d: ptr, txt: string):
+    n := string_length(txt)
+    has_non_ascii := 0
+    ci := 0
+    while ci < n:
+        if (byte_at(txt, ci) & 255) >= 128:
+            has_non_ascii = 1
+            break
+        ci = ci + 1
+    if has_non_ascii != 0:
+        rc := pc_exec_rc("printf %s " + pc_shell_quote(txt) + " | (xclip -selection clipboard 2>/dev/null || xsel -ib 2>/dev/null || wl-copy 2>/dev/null)")
+        if rc == 0:
+            _xtest_press_combo(d, "Control_L+v")
+            return
     shift_cs := x11_cstr("Shift_L")
     shift_kc := XKeysymToKeycode(d, XStringToKeysym(shift_cs))
     mem_free(shift_cs)
-    n := string_length(txt)
     i := 0
     while i < n:
         b := byte_at(txt, i) & 255
+        if b >= 128:
+            i = i + 1
+            continue
         need_shift := 0
         ks := b
         if b == 10: ks = 65293

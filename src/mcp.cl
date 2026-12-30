@@ -132,15 +132,43 @@ fn _mcp_extract_id_raw(src: string) -> string:
 fn _mcp_ok_text(id_raw: string, txt: string) -> string:
     return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + pc_json_escape(txt) + "\"}]}}"
 
+fn _mcp_wait_for(cond: string, timeout_ms: int, &cfg: PcConfig) -> int:
+    if cond == "": return 1
+    tmax := timeout_ms if timeout_ms > 0 else 3000
+    lo := sys_str_lower(cond)
+    if lo == "stable" or lo == "quiescent":
+        return controller_settle_wait(&cfg, tmax)
+    if sys_str_starts(lo, "window:") != 0 or sys_str_starts(lo, "title:") != 0:
+        needle := sys_str_trim(substring(lo, 7, string_length(lo) - 7))
+        if sys_str_starts(lo, "title:") != 0:
+            needle = sys_str_trim(substring(lo, 6, string_length(lo) - 6))
+        el := 0
+        while el < tmax:
+            wins_w := a11y_list_windows()
+            wi_w := 0
+            while wi_w < list_size(wins_w):
+                if sys_str_find_from(sys_str_lower(wins_w[(wi_w)].title + " " + wins_w[(wi_w)].app), needle, 0) >= 0:
+                    return 1
+                wi_w = wi_w + 1
+            _ := usleep(25000)
+            el = el + 25
+        return 0
+    _ := usleep(pc_min(tmax, 250) * 1000)
+    return 1
+
+fn _mcp_ok_text_and_mime(id_raw: string, txt: string, b64: string, mime: string) -> string:
+    if b64 == "": return _mcp_ok_text(id_raw, txt)
+    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + pc_json_escape(txt) + "\"},{\"type\":\"image\",\"data\":\"" + b64 + "\",\"mimeType\":\"" + mime + "\"}]}}"
+
 fn _mcp_ok_text_and_image(id_raw: string, txt: string, png_b64: string) -> string:
-    if png_b64 == "": return _mcp_ok_text(id_raw, txt)
-    return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"" + pc_json_escape(txt) + "\"},{\"type\":\"image\",\"data\":\"" + png_b64 + "\",\"mimeType\":\"image/png\"}]}}"
+    return _mcp_ok_text_and_mime(id_raw, txt, png_b64, "image/png")
 
 fn _mcp_tools_list_json(id_raw: string) -> string:
     tools := "["
-    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned scoped AT-SPI2 Set-of-Mark observation with optional scaled full-screen PNG\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"},\"diff\":{\"type\":\"boolean\"},\"max_width\":{\"type\":\"integer\"}}}},"
+    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned scoped AT-SPI2 Set-of-Mark observation with fast scaled JPEG (default) or PNG and dirty_only crop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"},\"format\":{\"type\":\"string\"},\"quality\":{\"type\":\"integer\"},\"dirty_only\":{\"type\":\"boolean\"},\"diff\":{\"type\":\"boolean\"},\"max_width\":{\"type\":\"integer\"},\"max_height\":{\"type\":\"integer\"}}}},"
+    tools = tools + "{\"name\":\"desktop_recognize\",\"description\":\"Command-guided fast UI target recognition across focused AT-SPI2 nodes, windows, and browser tabs with optional focused-window JPEG crop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"include_crop\":{\"type\":\"boolean\"},\"quality\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
     tools = tools + "{\"name\":\"desktop_diff\",\"description\":\"Delta-only UI changes since last observation (+/~/-) for 80-95% token savings\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute desktop action (click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, manage_window, open_app, open_url, fetch_url, ril) with optional wait_ms/wait_quiescent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"},\"wait_ms\":{\"type\":\"integer\"},\"wait_quiescent\":{\"type\":\"boolean\"}}}},"
+    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute desktop action or semicolon batch actions (click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, manage_window, open_app, open_url, fetch_url, ril) with wait_for/wait_ms/wait_quiescent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"actions\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"},\"wait_ms\":{\"type\":\"integer\"},\"wait_for\":{\"type\":\"string\"},\"timeout_ms\":{\"type\":\"integer\"},\"wait_quiescent\":{\"type\":\"boolean\"}}}},"
     tools = tools + "{\"name\":\"desktop_run_plan\",\"description\":\"Execute a semicolon-separated multi-step plan with inline assertions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"string\"}},\"required\":[\"steps\"]}},"
     tools = tools + "{\"name\":\"desktop_numbers\",\"description\":\"Build click-through numbered badges on screen for zero-LLM interaction\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
     tools = tools + "{\"name\":\"desktop_click_number\",\"description\":\"Click numbered badge #N in <15ms without LLM round-trip\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"badge_id\":{\"type\":\"integer\"}},\"required\":[\"badge_id\"]}},"
@@ -165,7 +193,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
     if method == "notifications/initialized" or method == "initialized":
         return ""
     if method == "initialize":
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cluster-pcdrive\",\"version\":\"0.5.0\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cluster-pcdrive\",\"version\":\"0.6.0\"}}}"
     if method == "ping":
         return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{}}"
     if method == "tools/list":
@@ -187,6 +215,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             prev_snap = snap
             has_prev_box[(0)] = 1
             if _mcp_json_bool(req, "include_image") != 0:
+                t_img0 := pc_now_us()
                 fr := cap_grab_x11_frame()
                 b64 := ""
                 iw := 0
@@ -195,17 +224,69 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 sh := fr.height
                 mw := _mcp_json_int(req, "max_width", 960)
                 if mw <= 0: mw = 960
-                mh := (mw * 9) / 16
+                mh := _mcp_json_int(req, "max_height", (mw * 9) / 16)
+                if mh <= 0: mh = (mw * 9) / 16
+                fmt_img := sys_str_lower(_mcp_json_str(req, "format"))
+                if fmt_img == "": fmt_img = "jpeg"
+                qual := _mcp_json_int(req, "quality", 65)
+                if qual < 10: qual = 10
+                if qual > 95: qual = 95
+                mime_out := "image/jpeg" if fmt_img != "png" else "image/png"
                 if fr.ok != 0:
                     _ := som_annotate_frame(&fr, &ov)
-                    iw = pc_min(fr.width, mw)
-                    ih = (fr.height * iw) / fr.width if fr.width > mw else fr.height
-                    b64 = cap_encode_scaled_png_base64(&fr, mw, mh)
+                    cx := 0
+                    cy := 0
+                    cw := fr.width
+                    ch := fr.height
+                    if _mcp_json_bool(req, "dirty_only") != 0:
+                        // Focus-window crop as fast dirty region
+                        if prev_snap.window.w > 64 and prev_snap.window.h > 64:
+                            cx = pc_max(0, prev_snap.window.x)
+                            cy = pc_max(0, prev_snap.window.y)
+                            cw = pc_min(fr.width - cx, prev_snap.window.w)
+                            ch = pc_min(fr.height - cy, prev_snap.window.h)
+                    iw = pc_min(cw, mw)
+                    ih = (ch * iw) / cw if cw > mw else ch
+                    if ih > mh:
+                        ih = mh
+                        iw = (cw * mh) / ch
+                    if fmt_img == "png":
+                        if cx == 0 and cy == 0 and cw == fr.width and ch == fr.height:
+                            b64 = cap_encode_scaled_png_base64(&fr, mw, mh)
+                        else:
+                            b64 = cap_encode_png_base64(&fr, cx, cy, cw, ch)
+                    else:
+                        b64 = cap_encode_crop_scaled_jpeg_base64(&fr, cx, cy, cw, ch, mw, mh, qual)
                     cap_free_frame(&fr)
-                meta_img := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"screen_w\":" + str(sw) + ",\"screen_h\":" + str(sh) + ",\"image_w\":" + str(iw) + ",\"image_h\":" + str(ih) + note_s + "}\n"
-                return _mcp_ok_text_and_image(id_raw, meta_img + comp.text, b64)
+                img_us := pc_now_us() - t_img0
+                meta_img := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"encode_us\":" + str(img_us) + ",\"format\":\"" + ("png" if fmt_img == "png" else "jpeg") + "\",\"screen_w\":" + str(sw) + ",\"screen_h\":" + str(sh) + ",\"image_w\":" + str(iw) + ",\"image_h\":" + str(ih) + ",\"b64_len\":" + str(string_length(b64)) + note_s + "}\n"
+                return _mcp_ok_text_and_mime(id_raw, meta_img + comp.text, b64, mime_out)
             meta := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + note_s + "}\n"
             return _mcp_ok_text(id_raw, meta + comp.text)
+        if tname == "desktop_recognize":
+            rq := _mcp_json_str(req, "query")
+            rjson := a11y_recognize_json(rq, &cfg)
+            if _mcp_json_bool(req, "include_crop") != 0:
+                fr_r := cap_grab_x11_frame()
+                qb64 := ""
+                if fr_r.ok != 0:
+                    qual_r := _mcp_json_int(req, "quality", 60)
+                    wins_r := a11y_list_windows()
+                    fw := wins_r[(0)]
+                    wi_r := 0
+                    while wi_r < list_size(wins_r):
+                        if wins_r[(wi_r)].focused != 0:
+                            fw = wins_r[(wi_r)]
+                            break
+                        wi_r = wi_r + 1
+                    rx := pc_max(0, fw.x)
+                    ry := pc_max(0, fw.y)
+                    rw := fw.w if fw.w > 64 else fr_r.width
+                    rh := fw.h if fw.h > 64 else fr_r.height
+                    qb64 = cap_encode_crop_scaled_jpeg_base64(&fr_r, rx, ry, rw, rh, 640, 400, qual_r)
+                    cap_free_frame(&fr_r)
+                return _mcp_ok_text_and_mime(id_raw, rjson, qb64, "image/jpeg")
+            return _mcp_ok_text(id_raw, rjson)
         if tname == "desktop_diff":
             snap := a11y_observe_focused(&cfg)
             if has_prev_box[(0)] == 0:
@@ -219,6 +300,18 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
         if tname == "desktop_act":
             overlay_set_notch(&ov, ov.notch_visible, "acting")
             act := _mcp_json_str(req, "action")
+            acts_batch := _mcp_json_str(req, "actions")
+            if acts_batch != "":
+                if plan_guard_validate(acts_batch) == 0:
+                    overlay_set_notch(&ov, ov.notch_visible, "idle")
+                    return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"plan_guard_rejected\"}")
+                pr_b := exec_run_plan(acts_batch, &cfg, &st, &ov, &ag, &ts)
+                wf_b := _mcp_json_str(req, "wait_for")
+                tmo_b := _mcp_json_int(req, "timeout_ms", 3000)
+                if wf_b != "" and pr_b.ok != 0:
+                    _ := _mcp_wait_for(wf_b, tmo_b, &cfg)
+                overlay_set_notch(&ov, ov.notch_visible, "idle")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if pr_b.ok != 0 else "false") + ",\"batch\":true,\"steps_executed\":" + str(pr_b.steps_executed) + ",\"steps_total\":" + str(pr_b.steps_total) + ",\"elapsed_us\":" + str(pr_b.elapsed_us) + "}")
             if act == "": act = _mcp_json_str(req, "tool")
             if act == "type_text": act = "type"
             ax := _mcp_json_int(req, "x", 0)
@@ -228,13 +321,17 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             aprof := _mcp_json_str(req, "profile")
             aargs := _mcp_json_str(req, "args")
             wms := _mcp_json_int(req, "wait_ms", 0)
+            wfor := _mcp_json_str(req, "wait_for")
+            tmo_ms := _mcp_json_int(req, "timeout_ms", 3000)
             if act == "focus_window":
                 ok_f := a11y_focus_by_query(atxt)
                 if wms > 0: _ := usleep(wms * 1000)
+                if wfor != "": _ := _mcp_wait_for(wfor, tmo_ms, &cfg)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
                 return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_f != 0 else "false") + ",\"action\":\"focus_window\",\"target\":\"" + pc_json_escape(atxt) + "\"}")
             if act == "manage_window":
                 ok_m := a11y_manage_window(atxt, akey if akey != "" else "focus", ax, ay, 1280, 800)
+                if wfor != "": _ := _mcp_wait_for(wfor, tmo_ms, &cfg)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
                 return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_m != 0 else "false") + ",\"action\":\"manage_window\"}")
             if act == "open_app":
@@ -243,11 +340,14 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                     extra = "--profile-directory=" + pc_shell_quote(aprof) + (" " + extra if extra != "" else "")
                 launched := apps_launch_with_args(atxt, extra)
                 if wms > 0: _ := usleep(wms * 1000)
+                wf_ok := 1
+                if wfor != "" and launched != "": wf_ok = _mcp_wait_for(wfor, tmo_ms, &cfg)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
-                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"app\":\"" + pc_json_escape(launched) + "\"}")
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if launched != "" else "false") + ",\"app\":\"" + pc_json_escape(launched) + "\",\"wait_for_ok\":" + str(wf_ok) + "}")
             if act == "open_url":
                 ok_u := browser_open_url_in_os(atxt)
                 if wms > 0: _ := usleep(wms * 1000)
+                if wfor != "" and ok_u != 0: _ := _mcp_wait_for(wfor, tmo_ms, &cfg)
                 overlay_set_notch(&ov, ov.notch_visible, "idle")
                 return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if ok_u != 0 else "false") + ",\"action\":\"open_url\",\"url\":\"" + pc_json_escape(atxt) + "\"}")
             if act == "fetch_url":
@@ -264,6 +364,7 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                     return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"verify_target_failed\"}")
             res := input_dispatch(&st, &cfg, act, ax, ay, atxt, akey)
             if wms > 0 and res.ok != 0: _ := usleep(wms * 1000)
+            if wfor != "" and res.ok != 0: _ := _mcp_wait_for(wfor, tmo_ms, &cfg)
             if _mcp_json_bool(req, "wait_quiescent") != 0 and res.ok != 0:
                 _ := controller_settle_wait(&cfg, 1200)
             trace_add(&ts, "act:" + act, str(ax) + "," + str(ay), res.note, res.ok, res.elapsed_us)

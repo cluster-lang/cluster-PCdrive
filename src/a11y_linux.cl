@@ -283,8 +283,35 @@ fn a11y_window_at(px: int, py: int) -> UiWindow:
         i = i - 1
     return wins[(0)]
 
+fn _cdp_json_field(obj: string, key: string) -> string:
+    pat := "\"" + key + "\""
+    p := sys_str_find_from(obj, pat, 0)
+    if p < 0: return ""
+    c := sys_str_find_from(obj, ":", p + string_length(pat))
+    if c < 0: return ""
+    q1 := sys_str_find_from(obj, "\"", c + 1)
+    if q1 < 0: return ""
+    q2 := sys_str_find_from(obj, "\"", q1 + 1)
+    if q2 < 0: return ""
+    return substring(obj, q1 + 1, q2 - q1 - 1)
+
 fn a11y_discover_browser_tabs() -> vector[BrowserTab]:
     tabs: vector[BrowserTab] = []
+    // Optional live CDP tab enumeration if Chrome/Edge remote-debugging port 9222 is open
+    cdp_raw := pc_exec_capture("curl -fsS --max-time 0.12 http://127.0.0.1:9222/json/list 2>/dev/null || true")
+    if sys_str_find_from(cdp_raw, "\"title\"", 0) >= 0:
+        objs := sys_str_split(cdp_raw, "{")
+        oi := 0
+        while oi < list_size(objs):
+            ob := objs[(oi)]
+            tt := _cdp_json_field(ob, "type")
+            if tt == "page":
+                ttl := _cdp_json_field(ob, "title")
+                url := _cdp_json_field(ob, "url")
+                tid := _cdp_json_field(ob, "id")
+                lbl := ttl + (" (" + url + ")" if url != "" else "")
+                list_push(tabs, BrowserTab(tid if tid != "" else str(oi), "cdp", lbl, 1 if oi == 1 else 0))
+            oi = oi + 1
     wins := a11y_list_windows()
     i := 0
     while i < list_size(wins):
@@ -394,3 +421,53 @@ fn a11y_verify_target(&snap: UiSnapshot, target_id: int, expected_hash: string) 
             return 1
         i = i + 1
     return 0
+
+fn a11y_recognize_json(query: string, &cfg: PcConfig) -> string:
+    t0 := pc_now_us()
+    ql := sys_str_lower(sys_str_trim(query))
+    snap := a11y_observe_focused(&cfg)
+    wins := a11y_list_windows()
+    tabs := a11y_discover_browser_tabs()
+    matches := "["
+    cnt := 0
+
+    ni := 0
+    while ni < list_size(snap.nodes) and cnt < 12:
+        nd := snap.nodes[(ni)]
+        if nd.visible != 0 and nd.w > 0 and nd.h > 0:
+            comb := sys_str_lower(nd.name + " " + nd.role + " " + nd.val)
+            score := 0
+            if ql == "" and nd.interactive != 0: score = 40
+            elif ql != "" and sys_str_lower(nd.name) == ql: score = 100
+            elif ql != "" and sys_str_find_from(comb, ql, 0) >= 0: score = 75 if nd.interactive != 0 else 50
+            if score > 0:
+                if cnt > 0: matches = matches + ","
+                cx := nd.x + nd.w / 2
+                cy := nd.y + nd.h / 2
+                matches = matches + "{\"kind\":\"node\",\"score\":" + str(score) + ",\"target_id\":" + str(nd.id) + ",\"role\":\"" + pc_json_escape(_a11y_short_role(nd.role)) + "\",\"name\":\"" + pc_json_escape(nd.name) + "\",\"x\":" + str(cx) + ",\"y\":" + str(cy) + ",\"w\":" + str(nd.w) + ",\"h\":" + str(nd.h) + "}"
+                cnt = cnt + 1
+        ni = ni + 1
+
+    wi := 0
+    while wi < list_size(wins) and cnt < 16:
+        w := wins[(wi)]
+        wcomb := sys_str_lower(w.title + " " + w.app)
+        if ql == "" or sys_str_find_from(wcomb, ql, 0) >= 0:
+            if cnt > 0: matches = matches + ","
+            matches = matches + "{\"kind\":\"window\",\"score\":70,\"id\":\"" + pc_json_escape(w.id) + "\",\"app\":\"" + pc_json_escape(w.app) + "\",\"title\":\"" + pc_json_escape(w.title) + "\",\"focused\":" + str(w.focused) + ",\"x\":" + str(w.x + w.w / 2) + ",\"y\":" + str(w.y + w.h / 2) + "}"
+            cnt = cnt + 1
+        wi = wi + 1
+
+    ti := 0
+    while ti < list_size(tabs) and cnt < 20:
+        tb := tabs[(ti)]
+        tcomb := sys_str_lower(tb.title + " " + tb.browser)
+        if ql != "" and sys_str_find_from(tcomb, ql, 0) >= 0:
+            if cnt > 0: matches = matches + ","
+            matches = matches + "{\"kind\":\"tab\",\"score\":65,\"browser\":\"" + pc_json_escape(tb.browser) + "\",\"title\":\"" + pc_json_escape(tb.title) + "\",\"id\":\"" + pc_json_escape(tb.window_id) + "\"}"
+            cnt = cnt + 1
+        ti = ti + 1
+
+    matches = matches + "]"
+    el := pc_now_us() - t0
+    return "{\"ok\":true,\"query\":\"" + pc_json_escape(query) + "\",\"elapsed_us\":" + str(el) + ",\"focused_window\":{\"title\":\"" + pc_json_escape(snap.window.title) + "\",\"app\":\"" + pc_json_escape(snap.window.app) + "\",\"x\":" + str(snap.window.x) + ",\"y\":" + str(snap.window.y) + ",\"w\":" + str(snap.window.w) + ",\"h\":" + str(snap.window.h) + "},\"match_count\":" + str(cnt) + ",\"matches\":" + matches + "}"

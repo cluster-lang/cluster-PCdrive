@@ -16,17 +16,19 @@
 | **Set-of-Mark bitmap badge render (`som_annotate`)** | **3 µs** | In-process 3×5 bitmap glyph pill rendering (`#1..#N`) |
 | **Tree pruning & secret redaction (`token_compact`)** | **16 µs** | Strips decorative nodes + masks `password` / `sk-` / `ghp_` (`56%` reduction on 7-node fixture) |
 | **Delta-only UI diff (`desktop_diff`)** | **15 µs** | Emits only `+`/`~`/`-` changes (`28` chars) |
-| **In-process PNG + Base64 (scaled full screen)** | **120,300 chars** | Pure-Cluster stored-deflate PNG + Base64 (`200x150` benchmark crop; `960x540` full-screen downscale) |
+| **In-process JPEG (`960x540` full-screen, q=65)** | **44.2 ms / 73 KB** | Pure-Cluster Baseline JPEG (`97,936` base64 chars — `21×` faster & `21×` smaller than v0.5.0 PNG) |
+| **In-process PNG (`960x540` full-screen)** | **29.7 ms / 1.56 MB** | Pure-Cluster `memcpy` + nibble CRC32 LUT + batched Adler32 (`32×` faster than v0.5.0) |
+| **Command-guided recognition (`desktop_recognize`)** | **11.3 ms** | Ranked search across focused AT-SPI2 nodes, windows, and browser tabs |
 
 ## Verification Suite (`tests/run_all.sh`, 8/8 Green)
 
 1. **`[1/8]` Doctor & Cross-OS Dispatch:** `x11-xtest`, `win32-sendinput`, `macos-cgevent`, `pulse-parec`, `browser_bridge=1` (`cluster-browser`)
-2. **`[2/8]` Microsecond Benchmark:** `BENCH_OK cv_watch_us=29 som_us=3 png_b64_len=120300 compact_us=16 diff_us=15`
+2. **`[2/8]` Microsecond Benchmark:** `BENCH_OK cv_watch_us=32 som_us=2 png_b64_len=120300 compact_us=14 diff_us=15`
 3. **`[3/8]` Observe & Privacy Redaction:** `[REDACTED]` password masking + `#3 btn "Login"` Set-of-Mark formatting
 4. **`[4/8]` Plan, RIL v2, Voice & Memory:** `PCDRIVE_DRY_RUN=1` multi-step `plan`, `ril '«noop!»'`, `voice`, and `remember`/`recall`
 5. **`[5/8]` `.desktop` App Catalog:** Live Linux application discovery (`apps`)
 6. **`[6/8]` Live X11 Control:** Live `_NET_CLIENT_LIST` window list + `XTest` pointer move (`x11-xtest`)
-7. **`[7/8]` MCP `stdio` Server:** JSON-RPC 2.0 `initialize` (`v0.5.0`), `18` tools in `tools/list`, `desktop_reset`, `desktop_steer("resume")`, `unknown_action` error rejection, and scaled `desktop_observe(include_image=true)` Base64 PNG (`image_w=960`)
+7. **`[7/8]` MCP `stdio` Server:** JSON-RPC 2.0 `initialize` (`v0.6.0`), `19` tools in `tools/list`, `desktop_recognize`, `desktop_reset`, `desktop_steer("resume")`, `unknown_action` error rejection, and scaled `desktop_observe(include_image=true)` Base64 JPEG (`image_w=960`)
 8. **`[8/8]` Install:** Atomically installs `~/.local/bin/cluster-pcdrive`
 
 ## Reproduce
