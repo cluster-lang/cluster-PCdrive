@@ -28,7 +28,7 @@
 4. **`[4/8]` Plan, RIL v2, Voice & Memory:** `PCDRIVE_DRY_RUN=1` multi-step `plan`, `ril '«noop!»'`, `voice`, and `remember`/`recall`
 5. **`[5/8]` `.desktop` App Catalog:** Live Linux application discovery (`apps`)
 6. **`[6/8]` Live X11 Control:** Live `_NET_CLIENT_LIST` window list + `XTest` pointer move (`x11-xtest`)
-7. **`[7/8]` MCP `stdio` Server:** JSON-RPC 2.0 `initialize` (`v0.6.0`), `19` tools in `tools/list`, `desktop_recognize`, `desktop_reset`, `desktop_steer("resume")`, `unknown_action` error rejection, and scaled `desktop_observe(include_image=true)` Base64 JPEG (`image_w=960`)
+7. **`[7/8]` MCP `stdio` Server:** JSON-RPC 2.0 `initialize` (`v0.6.0`), `20` tools in `tools/list`, `desktop_recognize`, `desktop_macro`, `desktop_reset`, `desktop_steer("resume")`, `unknown_action` error rejection, `cache_hit`, `cursor_crop`, and scaled `desktop_observe(include_image=true)` Base64 JPEG (`image_w=960`)
 8. **`[8/8]` Install:** Atomically installs `~/.local/bin/cluster-pcdrive`
 
 ## Reproduce

@@ -72,21 +72,25 @@ if [ -n "${DISPLAY:-}" ]; then
   ./bin/cluster-pcdrive act move --x 120 --y 120 | grep -q '"note":"x11-xtest"'
 fi
 
-echo "[7/8] MCP stdio JSON-RPC handshake + 19 tools/list + JPEG observe + desktop_recognize + batch actions"
-printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_doctor","arguments":{}}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true}}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"desktop_trace","arguments":{"format":"markdown"}}}\n{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"desktop_act","arguments":{"action":"bogus_action"}}}\n{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"desktop_reset","arguments":{}}}\n{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"desktop_steer","arguments":{"command":"resume"}}}\n{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"desktop_windows","arguments":{}}}\n{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"desktop_recognize","arguments":{"query":"Terminal"}}}\n' | ./bin/cluster-pcdrive mcp > /tmp/pcdrive_mcp_out.txt
+echo "[7/8] MCP stdio JSON-RPC handshake + 20 tools/list + JPEG cache + cursor_crop + desktop_recognize + desktop_macro"
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"desktop_doctor","arguments":{}}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true}}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true}}}\n{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"desktop_act","arguments":{"action":"bogus_action"}}}\n{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"desktop_reset","arguments":{}}}\n{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"desktop_steer","arguments":{"command":"resume"}}}\n{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"desktop_windows","arguments":{}}}\n{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"desktop_recognize","arguments":{"query":"Terminal"}}}\n{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"desktop_macro","arguments":{"op":"save","name":"test_m","actions":"wait:5"}}}\n{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"desktop_observe","arguments":{"include_image":true,"cursor_crop":true}}}\n' | ./bin/cluster-pcdrive mcp > /tmp/pcdrive_mcp_out.txt
 grep -q '"serverInfo":{"name":"cluster-pcdrive","version":"0.6.0"}' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_apps"' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_memory"' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_reset"' /tmp/pcdrive_mcp_out.txt
 grep -q '"desktop_recognize"' /tmp/pcdrive_mcp_out.txt
+grep -q '"desktop_macro"' /tmp/pcdrive_mcp_out.txt
 grep -q '"id":6.*unknown_action:bogus_action' /tmp/pcdrive_mcp_out.txt
 grep -q '"id":7.*\\"reset\\":true' /tmp/pcdrive_mcp_out.txt
 grep -q '"id":8.*\\"command\\":\\"resume\\"' /tmp/pcdrive_mcp_out.txt
 grep -q '"id":10.*\\"match_count\\":' /tmp/pcdrive_mcp_out.txt
+grep -q '"id":11.*\\"saved_macro\\":\\"test_m\\"' /tmp/pcdrive_mcp_out.txt
 if [ -n "${DISPLAY:-}" ]; then
   grep -q '"mimeType":"image/jpeg"' /tmp/pcdrive_mcp_out.txt
   grep -q '\\"image_w\\":960' /tmp/pcdrive_mcp_out.txt
+  grep -q '"id":5.*\\"cache_hit\\":true' /tmp/pcdrive_mcp_out.txt
   grep -q '"id":9.*\[' /tmp/pcdrive_mcp_out.txt
+  grep -q '"id":12.*mimeType.*image/jpeg' /tmp/pcdrive_mcp_out.txt
 fi
 rm -f /tmp/pcdrive_mcp_out.txt
 

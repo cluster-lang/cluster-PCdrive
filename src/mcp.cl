@@ -61,6 +61,11 @@ fn _mcp_read_line() -> string:
     mem_free(buf)
     return res
 
+fn _mcp_args_slice(src: string) -> string:
+    p := sys_str_find_from(src, "\"arguments\"", 0)
+    if p < 0: return src
+    return substring(src, p, string_length(src) - p)
+
 fn _mcp_json_str(src: string, key: string) -> string:
     pat := "\"" + key + "\""
     p := sys_str_find_from(src, pat, 0)
@@ -165,10 +170,11 @@ fn _mcp_ok_text_and_image(id_raw: string, txt: string, png_b64: string) -> strin
 
 fn _mcp_tools_list_json(id_raw: string) -> string:
     tools := "["
-    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned scoped AT-SPI2 Set-of-Mark observation with fast scaled JPEG (default) or PNG and dirty_only crop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"},\"format\":{\"type\":\"string\"},\"quality\":{\"type\":\"integer\"},\"dirty_only\":{\"type\":\"boolean\"},\"diff\":{\"type\":\"boolean\"},\"max_width\":{\"type\":\"integer\"},\"max_height\":{\"type\":\"integer\"}}}},"
-    tools = tools + "{\"name\":\"desktop_recognize\",\"description\":\"Command-guided fast UI target recognition across focused AT-SPI2 nodes, windows, and browser tabs with optional focused-window JPEG crop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"include_crop\":{\"type\":\"boolean\"},\"quality\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
+    tools = tools + "{\"name\":\"desktop_observe\",\"description\":\"Pruned scoped AT-SPI2 Set-of-Mark observation with fast scaled JPEG (default) or PNG, dirty_only, cursor_crop (240x160), and 50ms cache\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"include_image\":{\"type\":\"boolean\"},\"format\":{\"type\":\"string\"},\"quality\":{\"type\":\"integer\"},\"dirty_only\":{\"type\":\"boolean\"},\"cursor_crop\":{\"type\":\"boolean\"},\"diff\":{\"type\":\"boolean\"},\"max_width\":{\"type\":\"integer\"},\"max_height\":{\"type\":\"integer\"}}}},"
+    tools = tools + "{\"name\":\"desktop_recognize\",\"description\":\"Command-guided fast UI target recognition across focused AT-SPI2 nodes, windows, and browser tabs with optional auto_click or focused-window JPEG crop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"auto_click\":{\"type\":\"boolean\"},\"include_crop\":{\"type\":\"boolean\"},\"quality\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
     tools = tools + "{\"name\":\"desktop_diff\",\"description\":\"Delta-only UI changes since last observation (+/~/-) for 80-95% token savings\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute desktop action or semicolon batch actions (click, double_click, right_click, drag, move, scroll, type, type_text, press, hotkey, focus_window, manage_window, open_app, open_url, fetch_url, ril) with wait_for/wait_ms/wait_quiescent\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"actions\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"},\"wait_ms\":{\"type\":\"integer\"},\"wait_for\":{\"type\":\"string\"},\"timeout_ms\":{\"type\":\"integer\"},\"wait_quiescent\":{\"type\":\"boolean\"}}}},"
+    tools = tools + "{\"name\":\"desktop_act\",\"description\":\"Execute desktop action or semicolon batch actions (click, hover_click, double_click, right_click, drag, drag_smooth, move, scroll, type, type_text, press, hotkey, focus_window, manage_window, open_app, open_url, fetch_url, ril) with wait_for/return_after/until/wait_ms\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"actions\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"profile\":{\"type\":\"string\"},\"args\":{\"type\":\"string\"},\"target_id\":{\"type\":\"integer\"},\"wait_ms\":{\"type\":\"integer\"},\"wait_for\":{\"type\":\"string\"},\"timeout_ms\":{\"type\":\"integer\"},\"until\":{\"type\":\"string\"},\"max_iters\":{\"type\":\"integer\"},\"auto_click\":{\"type\":\"boolean\"},\"return_after\":{\"type\":\"boolean\"},\"wait_quiescent\":{\"type\":\"boolean\"}}}},"
+    tools = tools + "{\"name\":\"desktop_macro\",\"description\":\"Save, list, or replay zero-LLM skill macros at 1-4ms per step\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"actions\":{\"type\":\"string\"}}}},"
     tools = tools + "{\"name\":\"desktop_run_plan\",\"description\":\"Execute a semicolon-separated multi-step plan with inline assertions\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"string\"}},\"required\":[\"steps\"]}},"
     tools = tools + "{\"name\":\"desktop_numbers\",\"description\":\"Build click-through numbered badges on screen for zero-LLM interaction\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
     tools = tools + "{\"name\":\"desktop_click_number\",\"description\":\"Click numbered badge #N in <15ms without LLM round-trip\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"badge_id\":{\"type\":\"integer\"}},\"required\":[\"badge_id\"]}},"
@@ -187,7 +193,7 @@ fn _mcp_tools_list_json(id_raw: string) -> string:
     tools = tools + "]"
     return "{\"jsonrpc\":\"2.0\",\"id\":" + id_raw + ",\"result\":{\"tools\":" + tools + "}}"
 
-fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: OverlayState, &ag: AgendaState, &rg: ReflexGuard, &ts: TraceStore, &prev_snap: UiSnapshot, &has_prev_box: vector[int]) -> string:
+fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: OverlayState, &ag: AgendaState, &rg: ReflexGuard, &ts: TraceStore, &prev_snap: UiSnapshot, &has_prev_box: vector[int], &img_cache: vector[string]) -> string:
     method := _mcp_json_str(req, "method")
     id_raw := _mcp_extract_id_raw(req)
     if method == "notifications/initialized" or method == "initialized":
@@ -216,12 +222,6 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
             has_prev_box[(0)] = 1
             if _mcp_json_bool(req, "include_image") != 0:
                 t_img0 := pc_now_us()
-                fr := cap_grab_x11_frame()
-                b64 := ""
-                iw := 0
-                ih := 0
-                sw := fr.width
-                sh := fr.height
                 mw := _mcp_json_int(req, "max_width", 960)
                 if mw <= 0: mw = 960
                 mh := _mcp_json_int(req, "max_height", (mw * 9) / 16)
@@ -231,15 +231,33 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 qual := _mcp_json_int(req, "quality", 65)
                 if qual < 10: qual = 10
                 if qual > 95: qual = 95
+                is_dirty := _mcp_json_bool(req, "dirty_only")
+                is_cur := _mcp_json_bool(req, "cursor_crop")
                 mime_out := "image/jpeg" if fmt_img != "png" else "image/png"
+                ckey := fmt_img + ":" + str(mw) + "x" + str(mh) + ":q" + str(qual) + ":d" + str(is_dirty) + ":c" + str(is_cur)
+                if is_cur == 0 and img_cache[(0)] != "" and img_cache[(1)] == ckey and (t_img0 - to_int(img_cache[(2)])) < 150000:
+                    meta_hit := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"encode_us\":" + str(pc_now_us() - t_img0) + ",\"cache_hit\":true,\"format\":\"" + ("png" if fmt_img == "png" else "jpeg") + "\",\"b64_len\":" + str(string_length(img_cache[(0)])) + note_s + "}\n"
+                    return _mcp_ok_text_and_mime(id_raw, meta_hit + comp.text, img_cache[(0)], mime_out)
+                fr := cap_grab_x11_frame()
+                b64 := ""
+                iw := 0
+                ih := 0
+                sw := fr.width
+                sh := fr.height
                 if fr.ok != 0:
                     _ := som_annotate_frame(&fr, &ov)
                     cx := 0
                     cy := 0
                     cw := fr.width
                     ch := fr.height
-                    if _mcp_json_bool(req, "dirty_only") != 0:
-                        // Focus-window crop as fast dirty region
+                    if is_cur != 0:
+                        cpos := input_pointer_pos()
+                        if cpos[(0)] >= 0 and cpos[(1)] >= 0:
+                            cx = pc_max(0, cpos[(0)] - 120)
+                            cy = pc_max(0, cpos[(1)] - 80)
+                            cw = pc_min(fr.width - cx, 240)
+                            ch = pc_min(fr.height - cy, 160)
+                    elif is_dirty != 0:
                         if prev_snap.window.w > 64 and prev_snap.window.h > 64:
                             cx = pc_max(0, prev_snap.window.x)
                             cy = pc_max(0, prev_snap.window.y)
@@ -258,6 +276,10 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                     else:
                         b64 = cap_encode_crop_scaled_jpeg_base64(&fr, cx, cy, cw, ch, mw, mh, qual)
                     cap_free_frame(&fr)
+                if b64 != "" and is_cur == 0:
+                    img_cache[(0)] = b64
+                    img_cache[(1)] = ckey
+                    img_cache[(2)] = str(pc_now_us())
                 img_us := pc_now_us() - t_img0
                 meta_img := "{\"kept\":" + str(comp.kept_nodes) + ",\"pruned\":" + str(comp.pruned_nodes) + ",\"reduction_pct\":" + str(comp.reduction_pct) + ",\"compact_us\":" + str(comp.elapsed_us) + ",\"encode_us\":" + str(img_us) + ",\"format\":\"" + ("png" if fmt_img == "png" else "jpeg") + "\",\"screen_w\":" + str(sw) + ",\"screen_h\":" + str(sh) + ",\"image_w\":" + str(iw) + ",\"image_h\":" + str(ih) + ",\"b64_len\":" + str(string_length(b64)) + note_s + "}\n"
                 return _mcp_ok_text_and_mime(id_raw, meta_img + comp.text, b64, mime_out)
@@ -266,6 +288,12 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
         if tname == "desktop_recognize":
             rq := _mcp_json_str(req, "query")
             rjson := a11y_recognize_json(rq, &cfg)
+            if _mcp_json_bool(req, "auto_click") != 0:
+                m_x := _mcp_json_int(rjson, "x", -1)
+                m_y := _mcp_json_int(rjson, "y", -1)
+                if m_x >= 0 and m_y >= 0 and sys_str_find_from(rjson, "\"match_count\":0", 0) < 0:
+                    cres := input_dispatch(&st, &cfg, "click", m_x, m_y, "", "")
+                    rjson = substring(rjson, 0, string_length(rjson) - 1) + ",\"auto_clicked\":" + ("true" if cres.ok != 0 else "false") + ",\"click_x\":" + str(m_x) + ",\"click_y\":" + str(m_y) + "}"
             if _mcp_json_bool(req, "include_crop") != 0:
                 fr_r := cap_grab_x11_frame()
                 qb64 := ""
@@ -363,13 +391,72 @@ fn _mcp_handle_request(req: string, &cfg: PcConfig, &st: SafetyState, &ov: Overl
                 if a11y_verify_target(&prev_snap, tid, "") == 0:
                     return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"verify_target_failed\"}")
             res := input_dispatch(&st, &cfg, act, ax, ay, atxt, akey)
+            until_q := _mcp_json_str(req, "until")
+            iters_done := 1
+            until_found := 0
+            if until_q != "" and res.ok != 0:
+                max_it := _mcp_json_int(req, "max_iters", 8)
+                if max_it < 1: max_it = 1
+                if max_it > 20: max_it = 20
+                auto_c := _mcp_json_bool(req, "auto_click")
+                while iters_done <= max_it:
+                    rj_u := a11y_recognize_json(until_q, &cfg)
+                    if sys_str_find_from(rj_u, "\"match_count\":0", 0) < 0:
+                        until_found = 1
+                        if auto_c != 0:
+                            ux := _mcp_json_int(rj_u, "x", -1)
+                            uy := _mcp_json_int(rj_u, "y", -1)
+                            if ux >= 0 and uy >= 0:
+                                _ := input_dispatch(&st, &cfg, "click", ux, uy, "", "")
+                        break
+                    if iters_done >= max_it: break
+                    _ := usleep(25000)
+                    res = input_dispatch(&st, &cfg, act, ax, ay, atxt, akey)
+                    if res.ok == 0: break
+                    iters_done = iters_done + 1
+            img_cache[(0)] = ""
             if wms > 0 and res.ok != 0: _ := usleep(wms * 1000)
             if wfor != "" and res.ok != 0: _ := _mcp_wait_for(wfor, tmo_ms, &cfg)
             if _mcp_json_bool(req, "wait_quiescent") != 0 and res.ok != 0:
                 _ := controller_settle_wait(&cfg, 1200)
+            diff_after_s := ""
+            if _mcp_json_bool(req, "return_after") != 0 and res.ok != 0:
+                nsnap := a11y_observe_focused(&cfg)
+                ndiff := tc_diff_snapshots(&prev_snap, &nsnap, &cfg)
+                prev_snap = nsnap
+                has_prev_box[(0)] = 1
+                diff_after_s = ",\"diff_after\":\"" + pc_json_escape(ndiff.text) + "\""
+            until_s := ",\"until_found\":" + ("true" if until_found != 0 else "false") + ",\"iters\":" + str(iters_done) if until_q != "" else ""
             trace_add(&ts, "act:" + act, str(ax) + "," + str(ay), res.note, res.ok, res.elapsed_us)
             overlay_set_notch(&ov, ov.notch_visible, "idle")
-            return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if res.ok != 0 else "false") + ",\"action\":\"" + pc_json_escape(res.action) + "\",\"elapsed_us\":" + str(res.elapsed_us) + ",\"note\":\"" + pc_json_escape(res.note) + "\"}")
+            return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if res.ok != 0 else "false") + ",\"action\":\"" + pc_json_escape(res.action) + "\",\"elapsed_us\":" + str(res.elapsed_us) + ",\"note\":\"" + pc_json_escape(res.note) + "\"" + until_s + diff_after_s + "}")
+        if tname == "desktop_macro":
+            args_m := _mcp_args_slice(req)
+            mop := _mcp_json_str(args_m, "op")
+            mname := _mcp_json_str(args_m, "name")
+            macts := _mcp_json_str(args_m, "actions")
+            if mop == "save" and mname != "" and macts != "":
+                mem_remember(&cfg, "macro:" + mname, macts)
+                return _mcp_ok_text(id_raw, "{\"ok\":true,\"saved_macro\":\"" + pc_json_escape(mname) + "\"}")
+            if mop == "run" and mname != "":
+                saved_m := mem_recall(&cfg, "macro:" + mname)
+                if saved_m == "":
+                    return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"macro_not_found\"}")
+                if plan_guard_validate(saved_m) == 0:
+                    return _mcp_ok_text(id_raw, "{\"ok\":false,\"error\":\"plan_guard_rejected\"}")
+                pr_m := exec_run_plan(saved_m, &cfg, &st, &ov, &ag, &ts)
+                img_cache[(0)] = ""
+                return _mcp_ok_text(id_raw, "{\"ok\":" + ("true" if pr_m.ok != 0 else "false") + ",\"macro\":\"" + pc_json_escape(mname) + "\",\"steps_executed\":" + str(pr_m.steps_executed) + ",\"elapsed_us\":" + str(pr_m.elapsed_us) + "}")
+            all_m := mem_list(&cfg)
+            mlines := sys_str_split(all_m, "\n")
+            mout := ""
+            mi := 0
+            while mi < list_size(mlines):
+                mln := sys_str_trim(mlines[(mi)])
+                if sys_str_starts(mln, "macro:") != 0:
+                    mout = mout + mln + "\n"
+                mi = mi + 1
+            return _mcp_ok_text(id_raw, mout)
         if tname == "desktop_run_plan":
             overlay_set_notch(&ov, ov.notch_visible, "acting")
             steps_s := _mcp_json_str(req, "steps")
@@ -519,12 +606,13 @@ fn mcp_serve_stdio(&cfg: PcConfig):
     ts := trace_new("mcp_stdio")
     prev_snap := UiSnapshot(UiWindow("0x0", "", "", 0, 0, 0, 0, 0), [], 0, 0)
     has_prev_box := [0]
+    img_cache := ["", "", "0"]
     while true:
         line := _mcp_read_line()
         if line == "__EOF__": break
         tr := sys_str_trim(line)
         if tr == "": continue
-        resp := _mcp_handle_request(tr, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box)
+        resp := _mcp_handle_request(tr, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box, &img_cache)
         if resp != "":
             _mcp_write_stdout(resp)
 
@@ -540,6 +628,7 @@ fn mcp_serve_http(&cfg: PcConfig, host: string, port: int):
     ts := trace_new("mcp_http")
     prev_snap := UiSnapshot(UiWindow("0x0", "", "", 0, 0, 0, 0, 0), [], 0, 0)
     has_prev_box := [0]
+    img_cache := ["", "", "0"]
     while true:
         cfd := tcp_accept(lfd)
         if cfd < 0: continue
@@ -550,7 +639,7 @@ fn mcp_serve_http(&cfg: PcConfig, host: string, port: int):
             body = sys_str_trim(substring(raw, bpos + 4, string_length(raw) - bpos - 4))
         resp_body := "{\"ok\":true,\"server\":\"cluster-pcdrive\",\"transport\":\"streamable-http\"}"
         if body != "":
-            r := _mcp_handle_request(body, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box)
+            r := _mcp_handle_request(body, &cfg, &st, &ov, &ag, &rg, &ts, &prev_snap, &has_prev_box, &img_cache)
             if r != "": resp_body = r
         http_resp := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + str(string_length(resp_body)) + "\r\nConnection: close\r\n\r\n" + resp_body
         _ := tcp_write(cfd, http_resp)

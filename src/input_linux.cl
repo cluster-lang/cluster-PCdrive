@@ -13,6 +13,7 @@ extern fn open(path: ptr, flags: int, mode: int) -> int
 extern fn close(fd: int) -> int
 extern fn write(fd: int, buf: ptr, n: int) -> int
 extern fn ioctl(fd: int, req: int, arg: int) -> int
+extern fn usleep(usec: int) -> int
 
 model InputResult:
     ok: int
@@ -216,7 +217,7 @@ fn input_emergency_release_all():
     _ := XCloseDisplay(d)
 
 fn _input_is_pointer_action(action: string) -> int:
-    if action == "move" or action == "click" or action == "double_click" or action == "right_click" or action == "middle_click" or action == "drag":
+    if action == "move" or action == "click" or action == "hover_click" or action == "double_click" or action == "right_click" or action == "middle_click" or action == "drag" or action == "drag_smooth":
         return 1
     return 0
 
@@ -259,6 +260,12 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
+        elif action == "hover_click":
+            _ := XTestFakeMotionEvent(d, scr, x, y, 0)
+            _ := XFlush(d)
+            _ := usleep(35000)
+            _ := XTestFakeButtonEvent(d, 1, 1, 0)
+            _ := XTestFakeButtonEvent(d, 1, 0, 0)
         elif action == "double_click":
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
@@ -273,7 +280,7 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 2, 1, 0)
             _ := XTestFakeButtonEvent(d, 2, 0, 0)
-        elif action == "drag":
+        elif action == "drag" or action == "drag_smooth":
             pts := sys_str_split(text_arg, ",")
             x2 := x + 100
             y2 := y
@@ -284,7 +291,19 @@ fn input_dispatch(&st: SafetyState, &cfg: PcConfig, action: string, x: int, y: i
             ptr_target_y = y2
             _ := XTestFakeMotionEvent(d, scr, x, y, 0)
             _ := XTestFakeButtonEvent(d, 1, 1, 0)
-            _ := XTestFakeMotionEvent(d, scr, x2, y2, 0)
+            if action == "drag_smooth":
+                _ := XFlush(d)
+                steps := 12
+                si_d := 1
+                while si_d <= steps:
+                    ix := x + ((x2 - x) * si_d) / steps
+                    iy := y + ((y2 - y) * si_d) / steps
+                    _ := XTestFakeMotionEvent(d, scr, ix, iy, 0)
+                    _ := XFlush(d)
+                    _ := usleep(3000)
+                    si_d = si_d + 1
+            else:
+                _ := XTestFakeMotionEvent(d, scr, x2, y2, 0)
             _ := XTestFakeButtonEvent(d, 1, 0, 0)
         elif action == "scroll":
             btn := 5 if y >= 0 else 4
